@@ -93,15 +93,16 @@ type gspec struct {
 // Interp executes one type-checked main package.
 type Interp struct {
 	Stdout  io.Writer
+	Stdin   io.Reader
 	Stderr  io.Writer
 	Args    []string
 	NoVM    bool // run everything in the tree-walking interpreter
 	TraceVM bool // report functions the bytecode compiler rejects
 
-	file *ast.File
-	pkg  *types.Package
-	info *types.Info
-	imp  types.Importer
+	files []*ast.File // one per package, dependencies first, main last
+	local map[*types.Package]bool
+	info  *types.Info
+	imp   types.Importer
 
 	decls    map[*types.Func]*ast.FuncDecl
 	funcVals map[*types.Func]Value
@@ -127,11 +128,18 @@ type Interp struct {
 // New prepares an interpreter for the checked file. info must be the Info
 // filled in by types.Check and imp the importer that was used for the check.
 func New(file *ast.File, pkg *types.Package, info *types.Info, imp types.Importer) *Interp {
+	return NewProgram([]*ast.File{file}, []*types.Package{pkg}, info, imp)
+}
+
+// NewProgram prepares an interpreter for several checked packages (all
+// sharing info), given in dependency order with the main package last.
+func NewProgram(files []*ast.File, pkgs []*types.Package, info *types.Info, imp types.Importer) *Interp {
 	in := &Interp{
 		Stdout:   os.Stdout,
+		Stdin:    os.Stdin,
 		Stderr:   os.Stderr,
-		file:     file,
-		pkg:      pkg,
+		files:    files,
+		local:    map[*types.Package]bool{},
 		info:     info,
 		imp:      imp,
 		decls:    map[*types.Func]*ast.FuncDecl{},
@@ -141,6 +149,9 @@ func New(file *ast.File, pkg *types.Package, info *types.Info, imp types.Importe
 		natVars:  map[string]*Cell{},
 		consts:   map[ast.Expr]Value{},
 		captur:   map[ast.Stmt]bool{},
+	}
+	for _, p := range pkgs {
+		in.local[p] = true
 	}
 	in.root = &Env{fr: &Frame{}}
 	in.errorT = types.Universe.Lookup("error").Type()
@@ -176,43 +187,47 @@ func (in *Interp) Run() (code int) {
 	in.natVars["os.Args"].V = strSlice(append([]string{"fakego"}, in.Args...))
 	var inits []*ast.FuncDecl
 	var mainFn *ast.FuncDecl
-	for _, d := range in.file.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			obj, _ := in.info.Defs[d.Name].(*types.Func)
-			if obj == nil {
-				continue
-			}
-			in.decls[obj] = d
-			if d.Recv == nil && d.Name.Name == "init" {
-				inits = append(inits, d)
-			} else if d.Recv == nil && d.Name.Name == "main" {
-				mainFn = d
-			}
-		case *ast.GenDecl:
-			if d.Tok != token.VAR {
-				continue
-			}
-			for _, s := range d.Specs {
-				spec := s.(*ast.ValueSpec)
-				gs := &gspec{spec: spec}
-				for _, n := range spec.Names {
-					if v, ok := in.info.Defs[n].(*types.Var); ok {
-						in.globals[v] = &Cell{zeroValue(v.Type())}
-						in.ginit[v] = gs
+	for ui, file := range in.files {
+		for _, d := range file.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				obj, _ := in.info.Defs[d.Name].(*types.Func)
+				if obj == nil {
+					continue
+				}
+				in.decls[obj] = d
+				if d.Recv == nil && d.Name.Name == "init" {
+					inits = append(inits, d)
+				} else if d.Recv == nil && d.Name.Name == "main" && ui == len(in.files)-1 {
+					mainFn = d
+				}
+			case *ast.GenDecl:
+				if d.Tok != token.VAR {
+					continue
+				}
+				for _, s := range d.Specs {
+					spec := s.(*ast.ValueSpec)
+					gs := &gspec{spec: spec}
+					for _, n := range spec.Names {
+						if v, ok := in.info.Defs[n].(*types.Var); ok {
+							in.globals[v] = &Cell{zeroValue(v.Type())}
+							in.ginit[v] = gs
+						}
 					}
 				}
 			}
 		}
 	}
-	// Initialise globals in source order; references force dependencies
-	// first (see cellOf).
-	for _, d := range in.file.Decls {
-		if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
-			for _, s := range gd.Specs {
-				for _, n := range s.(*ast.ValueSpec).Names {
-					if v, ok := in.info.Defs[n].(*types.Var); ok {
-						in.forceGlobal(v)
+	// Initialise globals package by package (dependencies first), in source
+	// order; references force dependencies first (see cellOf).
+	for _, file := range in.files {
+		for _, d := range file.Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				for _, s := range gd.Specs {
+					for _, n := range s.(*ast.ValueSpec).Names {
+						if v, ok := in.info.Defs[n].(*types.Var); ok {
+							in.forceGlobal(v)
+						}
 					}
 				}
 			}
@@ -319,7 +334,7 @@ func (in *Interp) cellOf(v *types.Var, env *Env) *Cell {
 		in.forceGlobal(v)
 		return c
 	}
-	if v.Pkg() != nil && v.Pkg() != in.pkg {
+	if v.Pkg() != nil && !in.local[v.Pkg()] {
 		key := v.Pkg().Path + "." + v.Name()
 		c := in.natVars[key]
 		if c == nil {

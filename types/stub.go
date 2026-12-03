@@ -10,7 +10,80 @@ import (
 // source. Functions have no bodies: the checker needs only their types, and
 // the runtime supplies native implementations later.
 var stubSources = map[string]string{
+	"io": `package io
+
+type Reader interface {
+	Read(p []byte) (n int, err error)
+}
+
+type Writer interface {
+	Write(p []byte) (n int, err error)
+}
+
+var EOF error
+
+func WriteString(w Writer, s string) (n int, err error)
+func ReadAll(r Reader) ([]byte, error)
+`,
+	"bufio": `package bufio
+
+import "io"
+
+type SplitFunc func(data []byte, atEOF bool) (advance int, token []byte, err error)
+
+func ScanLines(data []byte, atEOF bool) (advance int, token []byte, err error)
+func ScanWords(data []byte, atEOF bool) (advance int, token []byte, err error)
+func ScanRunes(data []byte, atEOF bool) (advance int, token []byte, err error)
+
+type Scanner struct {
+	state any
+}
+
+func NewScanner(r io.Reader) *Scanner
+func (s *Scanner) Scan() bool
+func (s *Scanner) Text() string
+func (s *Scanner) Err() error
+func (s *Scanner) Buffer(buf []byte, max int)
+func (s *Scanner) Split(split SplitFunc)
+
+type Reader struct {
+	state any
+}
+
+func NewReader(r io.Reader) *Reader
+func (b *Reader) ReadString(delim byte) (string, error)
+
+type Writer struct {
+	state any
+}
+
+func NewWriter(w io.Writer) *Writer
+func (b *Writer) Write(p []byte) (int, error)
+func (b *Writer) WriteString(s string) (int, error)
+func (b *Writer) Flush() error
+`,
+	"unicode": `package unicode
+
+func IsLetter(r rune) bool
+func IsDigit(r rune) bool
+func IsSpace(r rune) bool
+func IsUpper(r rune) bool
+func IsLower(r rune) bool
+func IsPunct(r rune) bool
+func ToUpper(r rune) rune
+func ToLower(r rune) rune
+`,
+	"unicode/utf8": `package utf8
+
+const RuneError = '\uFFFD'
+
+func RuneCountInString(s string) int
+func RuneLen(r rune) int
+func ValidString(s string) bool
+`,
 	"fmt": `package fmt
+
+import "io"
 
 type Stringer interface {
 	String() string
@@ -23,6 +96,9 @@ func Sprint(a ...any) string
 func Sprintln(a ...any) string
 func Sprintf(format string, a ...any) string
 func Errorf(format string, a ...any) error
+func Fprint(w io.Writer, a ...any) (n int, err error)
+func Fprintln(w io.Writer, a ...any) (n int, err error)
+func Fprintf(w io.Writer, format string, a ...any) (n int, err error)
 `,
 	"errors": `package errors
 
@@ -54,6 +130,9 @@ func Quote(s string) string
 func FormatInt(i int64, base int) string
 func ParseFloat(s string, bitSize int) (float64, error)
 func FormatFloat(f float64, fmt byte, prec, bitSize int) string
+func ParseInt(s string, base int, bitSize int) (int64, error)
+func ParseBool(str string) (bool, error)
+func FormatBool(b bool) string
 `,
 	"math": `package math
 
@@ -93,6 +172,14 @@ func Inf(sign int) float64
 func IsNaN(f float64) bool
 func IsInf(f float64, sign int) bool
 func NaN() float64
+func Atan(x float64) float64
+func Atan2(y, x float64) float64
+func Tan(x float64) float64
+func Exp(x float64) float64
+func Log2(x float64) float64
+func Log10(x float64) float64
+func Hypot(p, q float64) float64
+func Cbrt(x float64) float64
 `,
 	"strings": `package strings
 
@@ -115,6 +202,20 @@ func TrimPrefix(s, prefix string) string
 func TrimSuffix(s, suffix string) string
 func EqualFold(s, t string) bool
 func Title(s string) string
+func TrimLeft(s, cutset string) string
+func TrimRight(s, cutset string) string
+func SplitN(s, sep string, n int) []string
+func ContainsRune(s string, r rune) bool
+func ContainsAny(s, chars string) bool
+func IndexByte(s string, c byte) int
+
+type Reader struct {
+	state any
+}
+
+func NewReader(s string) *Reader
+func (r *Reader) Read(p []byte) (n int, err error)
+func (r *Reader) Len() int
 
 type Builder struct {
 	buf []byte
@@ -126,12 +227,32 @@ func (b *Builder) WriteRune(r rune) (int, error)
 func (b *Builder) String() string
 func (b *Builder) Len() int
 func (b *Builder) Reset()
+func (b *Builder) Write(p []byte) (int, error)
 `,
 	"os": `package os
 
+import "io"
+
 var Args []string
+var Stdin, Stdout, Stderr *File
+
+type FileMode uint32
+
+type File struct {
+	fd int
+}
+
+func (f *File) Write(p []byte) (n int, err error)
+func (f *File) WriteString(s string) (n int, err error)
+func (f *File) Read(p []byte) (n int, err error)
+func (f *File) Close() error
 
 func Exit(code int)
+func ReadFile(name string) ([]byte, error)
+func WriteFile(name string, data []byte, perm FileMode) error
+func Getenv(key string) string
+
+var _ io.Reader
 `,
 	"sort": `package sort
 
@@ -140,6 +261,16 @@ func Strings(x []string)
 func Float64s(x []float64)
 func Slice(x any, less func(i, j int) bool)
 func SearchInts(a []int, x int) int
+func SliceStable(x any, less func(i, j int) bool)
+
+type Interface interface {
+	Len() int
+	Less(i, j int) bool
+	Swap(i, j int)
+}
+
+func Sort(data Interface)
+func Stable(data Interface)
 `,
 	"time": `package time
 
@@ -155,6 +286,20 @@ const (
 )
 
 func Sleep(d Duration)
+
+func (d Duration) Seconds() float64
+func (d Duration) Milliseconds() int64
+func (d Duration) String() string
+
+type Time struct {
+	ns int64
+}
+
+func Now() Time
+func Since(t Time) Duration
+func (t Time) Sub(u Time) Duration
+func (t Time) UnixNano() int64
+func (t Time) Unix() int64
 `,
 	"sync": `package sync
 

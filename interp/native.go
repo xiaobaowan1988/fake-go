@@ -18,6 +18,10 @@ var natives = map[string]nativeFn{}
 
 func (in *Interp) registerNatives() {
 	in.natVars["os.Args"] = &Cell{Slice{}}
+	in.natVars["io.EOF"] = &Cell{in.newError("EOF")}
+	for fd, name := range []string{"Stdin", "Stdout", "Stderr"} {
+		in.natVars["os."+name] = &Cell{&StructVal{Fields: []Value{int64(fd)}}}
+	}
 }
 
 func ret(vs ...Value) []Value { return vs }

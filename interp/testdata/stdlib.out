@@ -1,0 +1,27 @@
+1:"alpha beta"
+2:"gamma"
+3:""
+4:"delta epsilon zeta"
+one,two,three,four,4 <nil>
+"l1\n" <nil>
+"l2" EOF
+buffered 42
+line 2
+tail
+direct
+SHOUT THIS
+11
+[a bb ee ccc dddd]
+[{b 1} {d 1} {a 3} {c 3}]
+-123 <nil>
+strconv.ParseInt: parsing "12x": invalid syntax
+true <nil> false
+hixx xxhi [a b,c,d]
+true true 2
+true false true Q true
+9 3
+0.7854 2.7183 3.0000 5.0
+x=7
+slurped
+open /no/such/file: no such file or directory
+true 1.5s 2

@@ -1,0 +1,14 @@
+package main
+
+import (
+	"fmt"
+
+	"example.com/multi/geom"
+	"example.com/multi/util"
+)
+
+func main() {
+	r := geom.Rect{W: 3, H: 4}
+	fmt.Println(geom.Describe(r), geom.Total(r, geom.Rect{W: 1, H: 1}))
+	fmt.Println(geom.Count, util.Double(5), helper())
+}

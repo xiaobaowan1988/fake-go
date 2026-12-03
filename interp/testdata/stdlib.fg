@@ -1,0 +1,104 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+type byLen []string
+
+func (b byLen) Len() int           { return len(b) }
+func (b byLen) Less(i, j int) bool { return len(b[i]) < len(b[j]) }
+func (b byLen) Swap(i, j int)      { b[i], b[j] = b[j], b[i] }
+
+type upper struct{ n int }
+
+func (u *upper) Write(p []byte) (int, error) {
+	u.n += len(p)
+	fmt.Print(strings.ToUpper(string(p)))
+	return len(p), nil
+}
+
+func main() {
+	sc := bufio.NewScanner(strings.NewReader("alpha beta\ngamma\n\ndelta epsilon zeta"))
+	lines := 0
+	for sc.Scan() {
+		lines++
+		fmt.Printf("%d:%q\n", lines, sc.Text())
+	}
+	ws := bufio.NewScanner(strings.NewReader("one two  three\nfour"))
+	ws.Split(bufio.ScanWords)
+	n := 0
+	for ws.Scan() {
+		n++
+		fmt.Print(ws.Text(), ",")
+	}
+	fmt.Println(n, ws.Err())
+
+	r := bufio.NewReader(strings.NewReader("l1\nl2"))
+	for {
+		s, err := r.ReadString('\n')
+		fmt.Printf("%q %v\n", s, err)
+		if err == io.EOF {
+			break
+		}
+	}
+
+	w := bufio.NewWriter(os.Stdout)
+	fmt.Fprintf(w, "buffered %d\n", 42)
+	fmt.Fprintln(w, "line", 2)
+	w.WriteString("tail\n")
+	w.Flush()
+	fmt.Fprintln(os.Stdout, "direct")
+	u := &upper{}
+	fmt.Fprintf(u, "shout %s\n", "this")
+	fmt.Println(u.n)
+
+	words := byLen{"ccc", "a", "bb", "dddd", "ee"}
+	sort.Sort(words)
+	fmt.Println(words)
+	sort.Stable(sort.Interface(byLen{"zz", "y", "xx", "w"}))
+	people := []struct {
+		name string
+		age  int
+	}{{"a", 3}, {"b", 1}, {"c", 3}, {"d", 1}}
+	sort.SliceStable(people, func(i, j int) bool { return people[i].age < people[j].age })
+	fmt.Println(people)
+
+	v, err := strconv.ParseInt("-123", 10, 64)
+	fmt.Println(v, err)
+	_, err = strconv.ParseInt("12x", 10, 64)
+	fmt.Println(err)
+	b, err := strconv.ParseBool("true")
+	fmt.Println(b, err, strconv.FormatBool(false))
+
+	fmt.Println(strings.TrimLeft("xxhixx", "x"), strings.TrimRight("xxhixx", "x"), strings.SplitN("a,b,c,d", ",", 2))
+	fmt.Println(strings.ContainsRune("héllo", 'é'), strings.ContainsAny("abc", "xyzc"), strings.IndexByte("abc", 'c'))
+	fmt.Println(unicode.IsLetter('x'), unicode.IsDigit('x'), unicode.IsSpace(' '), string(unicode.ToUpper('q')), unicode.IsUpper('Q'))
+	fmt.Println(utf8.RuneCountInString("héllo, 世界"), utf8.RuneLen('世'))
+	fmt.Printf("%.4f %.4f %.4f %.1f\n", math.Atan2(1, 1), math.Exp(1), math.Log2(8), math.Hypot(3, 4))
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "x=%d", 7)
+	fmt.Println(sb.String())
+
+	data, _ := io.ReadAll(strings.NewReader("slurped"))
+	fmt.Println(string(data))
+	_, err = os.ReadFile("/no/such/file")
+	fmt.Println(err)
+
+	start := time.Now()
+	time.Sleep(1500 * time.Millisecond)
+	el := time.Since(start)
+	fmt.Println(el >= 1500*time.Millisecond, time.Duration(1500)*time.Millisecond, (2 * time.Second).Seconds())
+	fmt.Fprintln(os.Stderr, "to stderr")
+}

@@ -35,7 +35,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [x] 5. Goroutines, channels, select, sync, virtual-clock time.Sleep
 - [x] 6. Bytecode VM (hybrid: compiled functions + tree-walker fallback)
 - [ ] 7. Garbage collector
-- [ ] 8. Standard library and toolchain
+- [x] 8. Multi-file / multi-package programs (`loader`) and a larger stdlib subset
 - [ ] 9. Self-hosting
 
 ## Type checker notes
@@ -133,3 +133,23 @@ freely, so every program works. fib(27) + a 2M-iteration loop: 1.24s -> 0.23s.
 `FAKEGO_NOVM=1` turns the VM off, `FAKEGO_TRACEVM=1` lists the functions that
 fell back. All golden tests run in both modes (`go test ./interp`), and
 `vm.fg` / `vmclosure.fg` must compile completely.
+
+## Programs, packages and the standard library (stage 8)
+
+`fakego run` and `fakego check` accept a `.fg` file or a directory. A directory
+is one package: all its `.fg` files (except `*_test.fg`) are merged into a
+single checked package. Imports below the module path declared in the nearest
+`go.mod` load the matching sub-directory as another package (dependencies are
+checked first, import cycles are reported, unexported names are inaccessible);
+everything else comes from the built-in stub library. All packages share one
+`types.Info`, and `interp.NewProgram` initializes their globals and `init`
+functions in dependency order. See `examples/multi`. Limitation: positions have
+no file name, so a type error in a multi-file package reports the directory.
+
+The stub library (declared in `types/stub.go`, implemented by natives in
+`interp/native*.go`) now covers `fmt` (including `Fprint*`), `errors`, `io`,
+`bufio` (Scanner with lines/words/runes, Reader.ReadString, Writer), `os`
+(Stdin/Stdout/Stderr, ReadFile, WriteFile, Getenv, Exit), `strings`
+(+ Reader, Builder), `strconv`, `math`, `sort` (including `sort.Sort` over any
+`sort.Interface`), `sync`, `time` (Now/Since/Sub on the virtual clock),
+`unicode` and `unicode/utf8`. `testdata/stdlib.fg` is checked against real Go.

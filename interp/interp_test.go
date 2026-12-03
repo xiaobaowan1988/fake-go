@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/xiaobaowan1988/fake-go/interp"
+	"github.com/xiaobaowan1988/fake-go/loader"
 	"github.com/xiaobaowan1988/fake-go/parser"
 	"github.com/xiaobaowan1988/fake-go/types"
 )
@@ -158,5 +159,26 @@ func main() { _ = fib(22) }
 				in.Run()
 			}
 		})
+	}
+}
+
+// TestMultiPackage runs examples/multi: a main package of two files that
+// imports two local packages (one importing the other).
+func TestMultiPackage(t *testing.T) {
+	for _, noVM := range []bool{false, true} {
+		prog, errs := loader.Load("../examples/multi")
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		var out bytes.Buffer
+		in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+		in.Stdout, in.Stderr, in.NoVM = &out, &out, noVM
+		if code := in.Run(); code != 0 {
+			t.Fatalf("exit code %d: %s", code, out.String())
+		}
+		want := "rect(12) 13\n43 10 helped\n"
+		if out.String() != want {
+			t.Errorf("noVM=%v: got %q, want %q", noVM, out.String(), want)
+		}
 	}
 }

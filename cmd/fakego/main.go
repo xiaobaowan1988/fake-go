@@ -9,6 +9,7 @@ import (
 	"github.com/xiaobaowan1988/fake-go/ast"
 	"github.com/xiaobaowan1988/fake-go/interp"
 	"github.com/xiaobaowan1988/fake-go/lexer"
+	"github.com/xiaobaowan1988/fake-go/loader"
 	"github.com/xiaobaowan1988/fake-go/parser"
 	"github.com/xiaobaowan1988/fake-go/types"
 )
@@ -18,8 +19,8 @@ const usage = `usage: fakego <command> [file]
 commands:
   lex <file>    print the token stream of a source file ("-" reads stdin)
   parse <file>  print the syntax tree of a source file ("-" reads stdin)
-  check <file>  type-check a source file ("-" reads stdin)
-  run <file> [args...]  type-check and run a program
+  check <file|dir>  type-check a source file or package ("-" reads stdin)
+  run <file|dir> [args...]  type-check and run a program (a directory is one package)
 `
 
 func main() {
@@ -77,21 +78,34 @@ func runParse(path string) int {
 }
 
 func runCheck(path string) int {
-	src, err := readSource(path)
+	if path == "-" {
+		return runCheckStdin()
+	}
+	if _, errs := loader.Load(path); len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintln(os.Stderr, e)
+		}
+		return 1
+	}
+	return 0
+}
+
+func runCheckStdin() int {
+	src, err := readSource("-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakego:", err)
 		return 1
 	}
 	f, perrs := parser.ParseFile(src)
 	for _, e := range perrs {
-		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+		fmt.Fprintf(os.Stderr, "-:%v\n", e)
 	}
 	if len(perrs) > 0 {
 		return 1
 	}
 	_, terrs := types.Check("main", f, &types.Config{Importer: types.NewStubImporter()}, nil)
 	for _, e := range terrs {
-		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+		fmt.Fprintf(os.Stderr, "-:%v\n", e)
 	}
 	if len(terrs) > 0 {
 		return 1
@@ -119,28 +133,14 @@ func runLex(path string) int {
 }
 
 func runRun(path string, args []string) int {
-	src, err := readSource(path)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "fakego:", err)
+	prog, errs := loader.Load(path)
+	if len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintln(os.Stderr, e)
+		}
 		return 1
 	}
-	f, perrs := parser.ParseFile(src)
-	for _, e := range perrs {
-		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
-	}
-	if len(perrs) > 0 {
-		return 1
-	}
-	imp := types.NewStubImporter()
-	info := types.NewInfo()
-	pkg, terrs := types.Check("main", f, &types.Config{Importer: imp}, info)
-	for _, e := range terrs {
-		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
-	}
-	if len(terrs) > 0 {
-		return 1
-	}
-	in := interp.New(f, pkg, info, imp)
+	in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
 	in.Args = args
 	in.NoVM = os.Getenv("FAKEGO_NOVM") != ""
 	in.TraceVM = os.Getenv("FAKEGO_TRACEVM") != ""
