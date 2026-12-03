@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/xiaobaowan1988/fake-go/ast"
+	"github.com/xiaobaowan1988/fake-go/interp"
 	"github.com/xiaobaowan1988/fake-go/lexer"
 	"github.com/xiaobaowan1988/fake-go/parser"
 	"github.com/xiaobaowan1988/fake-go/types"
@@ -18,6 +19,7 @@ commands:
   lex <file>    print the token stream of a source file ("-" reads stdin)
   parse <file>  print the syntax tree of a source file ("-" reads stdin)
   check <file>  type-check a source file ("-" reads stdin)
+  run <file> [args...]  type-check and run a program
 `
 
 func main() {
@@ -26,6 +28,12 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "run":
+		if len(os.Args) < 3 {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		os.Exit(runRun(os.Args[2], os.Args[3:]))
 	case "lex", "parse", "check":
 		if len(os.Args) != 3 {
 			fmt.Fprint(os.Stderr, usage)
@@ -108,4 +116,31 @@ func runLex(path string) int {
 		return 1
 	}
 	return 0
+}
+
+func runRun(path string, args []string) int {
+	src, err := readSource(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fakego:", err)
+		return 1
+	}
+	f, perrs := parser.ParseFile(src)
+	for _, e := range perrs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+	}
+	if len(perrs) > 0 {
+		return 1
+	}
+	imp := types.NewStubImporter()
+	info := types.NewInfo()
+	pkg, terrs := types.Check("main", f, &types.Config{Importer: imp}, info)
+	for _, e := range terrs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+	}
+	if len(terrs) > 0 {
+		return 1
+	}
+	in := interp.New(f, pkg, info, imp)
+	in.Args = args
+	return in.Run()
 }

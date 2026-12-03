@@ -26,7 +26,32 @@ func Errorf(format string, a ...any) error
 `,
 	"errors": `package errors
 
+type errorString struct {
+	s string
+}
+
+func (e *errorString) Error() string
+
 func New(text string) error
+`,
+	"runtime": `package runtime
+
+// rtError is the dynamic type of run-time panics such as index out of range.
+type rtError struct {
+	msg string
+}
+
+func (e *rtError) Error() string
+func (e *rtError) RuntimeError()
+`,
+	"strconv": `package strconv
+
+func Itoa(i int) string
+func Atoi(s string) (int, error)
+func Quote(s string) string
+func FormatInt(i int64, base int) string
+func ParseFloat(s string, bitSize int) (float64, error)
+func FormatFloat(f float64, fmt byte, prec, bitSize int) string
 `,
 	"math": `package math
 
@@ -56,6 +81,16 @@ func Max(x, y float64) float64
 func Min(x, y float64) float64
 func Pow(x, y float64) float64
 func Sqrt(x float64) float64
+func Mod(x, y float64) float64
+func Trunc(x float64) float64
+func Round(x float64) float64
+func Log(x float64) float64
+func Sin(x float64) float64
+func Cos(x float64) float64
+func Inf(sign int) float64
+func IsNaN(f float64) bool
+func IsInf(f float64, sign int) bool
+func NaN() float64
 `,
 	"strings": `package strings
 
@@ -70,6 +105,25 @@ func Split(s, sep string) []string
 func ToLower(s string) string
 func ToUpper(s string) string
 func TrimSpace(s string) string
+func Fields(s string) []string
+func Count(s, substr string) int
+func LastIndex(s, substr string) int
+func Trim(s, cutset string) string
+func TrimPrefix(s, prefix string) string
+func TrimSuffix(s, suffix string) string
+func EqualFold(s, t string) bool
+func Title(s string) string
+
+type Builder struct {
+	buf []byte
+}
+
+func (b *Builder) WriteString(s string) (int, error)
+func (b *Builder) WriteByte(c byte) error
+func (b *Builder) WriteRune(r rune) (int, error)
+func (b *Builder) String() string
+func (b *Builder) Len() int
+func (b *Builder) Reset()
 `,
 	"os": `package os
 
@@ -81,6 +135,9 @@ func Exit(code int)
 
 func Ints(x []int)
 func Strings(x []string)
+func Float64s(x []float64)
+func Slice(x any, less func(i, j int) bool)
+func SearchInts(a []int, x int) int
 `,
 	"sync": `package sync
 

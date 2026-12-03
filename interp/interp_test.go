@@ -1,0 +1,115 @@
+package interp_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/xiaobaowan1988/fake-go/interp"
+	"github.com/xiaobaowan1988/fake-go/parser"
+	"github.com/xiaobaowan1988/fake-go/types"
+)
+
+// run type-checks and runs src, returning stdout, stderr and the exit code.
+func run(t *testing.T, src string) (string, string, int) {
+	t.Helper()
+	f, perrs := parser.ParseFile([]byte(src))
+	if len(perrs) > 0 {
+		t.Fatalf("parse error: %v", perrs[0])
+	}
+	imp := types.NewStubImporter()
+	info := types.NewInfo()
+	pkg, terrs := types.Check("main", f, &types.Config{Importer: imp}, info)
+	if len(terrs) > 0 {
+		t.Fatalf("type error: %v", terrs[0])
+	}
+	var out, errb bytes.Buffer
+	in := interp.New(f, pkg, info, imp)
+	in.Stdout, in.Stderr = &out, &errb
+	code := in.Run()
+	return out.String(), errb.String(), code
+}
+
+// TestGolden runs every testdata/*.fg program and compares its output with
+// the .out file, which was produced by the real Go toolchain (the programs
+// are valid Go too), and its exit code with the optional .code file.
+func TestGolden(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.fg")
+	if len(files) == 0 {
+		t.Fatal("no testdata")
+	}
+	for _, file := range files {
+		name := strings.TrimSuffix(filepath.Base(file), ".fg")
+		t.Run(name, func(t *testing.T) {
+			src, _ := os.ReadFile(file)
+			want, err := os.ReadFile(strings.TrimSuffix(file, ".fg") + ".out")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCode := 0
+			if b, err := os.ReadFile(strings.TrimSuffix(file, ".fg") + ".code"); err == nil {
+				wantCode, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+			got, stderr, code := run(t, string(src))
+			if got != string(want) {
+				t.Errorf("stdout differs\n--- got ---\n%s\n--- want ---\n%s\nstderr: %s", got, want, stderr)
+			}
+			if code != wantCode {
+				t.Errorf("exit code = %d, want %d (stderr: %s)", code, wantCode, stderr)
+			}
+		})
+	}
+}
+
+func TestRuntimeErrors(t *testing.T) {
+	tests := []struct {
+		name, body, stderr string
+		code               int
+	}{
+		{"index", "a := []int{1}; i := 3; println(a[i])", "panic: runtime error: index out of range [3] with length 1", 2},
+		{"nilmap", "var m map[int]int; m[1] = 1", "panic: assignment to entry in nil map", 2},
+		{"div", "a, b := 1, 0; println(a / b)", "panic: runtime error: integer divide by zero", 2},
+		{"nilptr", "var p *struct{ X int }; println(p.X)", "invalid memory address or nil pointer dereference", 2},
+		{"custom", `panic("boom")`, "panic: boom", 2},
+		{"error", `panic(fmt.Errorf("bad %d", 7))`, "panic: bad 7", 2},
+		{"assert", `var i any = "s"; _ = i.(int)`, "interface conversion: interface {} is string, not int", 2},
+		{"slice", "a := []int{1, 2}; n := 5; _ = a[:n]", "slice bounds out of range [:5] with capacity 2", 2},
+		{"exit", "os.Exit(7)", "", 7},
+		{"go", "go func() {}()", "go statement", 2},
+		{"recursion", "var f func(); f = func() { f() }; f()", "stack overflow", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := "package main\nimport (\"fmt\"; \"os\")\nvar _ = fmt.Sprint\nvar _ = os.Exit\nfunc main() {\n" + tt.body + "\n}\n"
+			_, stderr, code := run(t, src)
+			if code != tt.code {
+				t.Errorf("code = %d, want %d", code, tt.code)
+			}
+			if !strings.Contains(stderr, tt.stderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.stderr)
+			}
+		})
+	}
+}
+
+func TestInitOrderAndGlobals(t *testing.T) {
+	out, _, code := run(t, `package main
+import "fmt"
+var a = b + 1
+var b = c * 2
+var c = f()
+var x, y = pair()
+func f() int { fmt.Println("f"); return 5 }
+func pair() (int, string) { return 1, "y" }
+func init() { fmt.Println("init1", a) }
+func init() { fmt.Println("init2") }
+func main() { fmt.Println(a, b, c, x, y) }
+`)
+	want := "f\ninit1 11\ninit2\n11 10 5 1 y\n"
+	if out != want || code != 0 {
+		t.Errorf("got %q (code %d), want %q", out, code, want)
+	}
+}

@@ -1,0 +1,13 @@
+root
+  a
+  b
+13 5
+12586269025
+1 2 12 13 23 24 
+1 two <nil>
+1 two <nil>
+1006 1000
+UP x
+moves 1023
+true
+recovered: runtime error: invalid memory address or nil pointer dereference

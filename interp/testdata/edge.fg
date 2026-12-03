@@ -1,0 +1,164 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+type Pt struct{ X, Y int }
+type Line struct{ A, B *Pt }
+type Key struct {
+	Name string
+	P    Pt
+}
+
+type Speaker interface{ Speak() string }
+type Cat struct{ name string }
+
+func (c Cat) Speak() string { return c.name + ": meow" }
+
+
+func trace(s string) string { fmt.Println("enter", s); return s }
+func un(s string)           { fmt.Println("leave", s) }
+
+func a() {
+	defer un(trace("a"))
+	fmt.Println("in a")
+}
+
+func rethrow() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("caught %v", r)
+		}
+	}()
+	defer func() {
+		r := recover()
+		fmt.Println("inner", r)
+		panic(fmt.Sprint("re-", r))
+	}()
+	panic("orig")
+}
+
+func shadow() (n int, err error) {
+	n = 1
+	if n := 2; n > 1 {
+		_ = n
+		return n + 10, nil
+	}
+	return
+}
+
+func main() {
+	l1 := Line{&Pt{1, 2}, &Pt{3, 4}}
+	l2 := l1
+	l2.A.X = 100
+	fmt.Println(*l1.A, *l2.A, l1 == l2, l1.A == l2.A)
+	l3 := Line{&Pt{1, 2}, &Pt{3, 4}}
+	fmt.Println(l1 == l3)
+
+	m := map[Key]int{}
+	m[Key{"a", Pt{1, 2}}]++
+	m[Key{"a", Pt{1, 2}}]++
+	m[Key{"b", Pt{}}] += 5
+	fmt.Println(len(m), m[Key{"a", Pt{1, 2}}], m)
+
+	im := map[interface{}]string{1: "int", "1": "str", 1.5: "float", Pt{1, 1}: "pt", true: "bool"}
+	fmt.Println(im[1], im["1"], im[1.5], im[Pt{1, 1}], im[true], im[int8(1)] == "")
+
+	var sp Speaker = Cat{"tom"}
+	f := sp.Speak
+	sp = Cat{"other"}
+	fmt.Println(f(), sp.Speak())
+
+	a()
+	fmt.Println(rethrow())
+	fmt.Println(shadow())
+
+	for i := 0; i < 3; i++ {
+		defer func(n int) { fmt.Println("defer arg", n, i) }(i * 2)
+	}
+
+	arr := [3]int{1, 2, 3}
+	for i, v := range arr {
+		arr[2] = 100
+		if i == 2 {
+			fmt.Println("range copy:", v)
+		}
+	}
+	sl := []int{1, 2, 3}
+	for i, v := range sl {
+		sl[2] = 100
+		if i == 2 {
+			fmt.Println("range slice:", v)
+		}
+	}
+
+	grid := make([][]rune, 3)
+	for i := range grid {
+		grid[i] = []rune(strings.Repeat(".", 3))
+	}
+	grid[1][1] = '#'
+	for _, row := range grid {
+		fmt.Println(string(row))
+	}
+
+	bs := []byte("hello")
+	bs[0] = 'H'
+	bs = append(bs, " world"...)
+	fmt.Println(string(bs), len(bs), bs[1], string(bs[1]), 'a'+1, string(rune('a'+1)))
+
+	words := strings.Fields("the quick brown fox jumps over the lazy dog the end")
+	freq := map[string]int{}
+	for _, w := range words {
+		freq[w]++
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var kvs []kv
+	for k, v := range freq {
+		kvs = append(kvs, kv{k, v})
+	}
+	sort.Slice(kvs, func(i, j int) bool {
+		if kvs[i].v != kvs[j].v {
+			return kvs[i].v > kvs[j].v
+		}
+		return kvs[i].k < kvs[j].k
+	})
+	fmt.Println(kvs[:3])
+
+	var iface interface{} = Pt{1, 2}
+	if p, ok := iface.(Pt); ok {
+		p.X = 50
+		fmt.Println(p, iface)
+	}
+	pp := &Pt{5, 6}
+	var ip interface{} = pp
+	ip.(*Pt).X = 7
+	fmt.Println(*pp, ip)
+	fmt.Printf("%v %+v %T %T %T\n", pp, pp, pp, ip, []interface{}{1})
+	fmt.Printf("%08.3f|%+.2e|%x|%X|%#x|%q|%v\n", 3.14159, 12345.678, "hi", []byte("hi"), 255, 'x', [2]bool{true})
+	fmt.Printf("%3c|%-4q|%#o|%t|%5t|%v|%d\n", 'z', 'y', 8, false, true, struct{}{}, []int8{1, -1})
+	fmt.Printf("%s %v %d\n", error(nil), []error{nil}, map[string]int(nil))
+	fmt.Printf("%d %s\n", "str", 5)
+	fmt.Printf("%d\n")
+	fmt.Printf("%d %d\n", 1)
+	fmt.Printf("no verbs\n", 1, "a")
+	fmt.Printf("%6.2f%%|%v|%v\n", 99.5, int64(-5), uint8(200))
+	fmt.Println(fmt.Sprint("a", 1, 2, "b", "c", 3.5, nil, 'x'), fmt.Sprintln("x", 1))
+	x, y := 1, 2
+	x, y = y, x+y
+	fmt.Println(x, y)
+	i := 0
+	arr2 := []int{0, 0, 0}
+	i, arr2[i] = 1, 9
+	fmt.Println(i, arr2)
+	var np *Pt
+	defer func() {
+		fmt.Println("final recover:", recover() != nil)
+	}()
+	fmt.Println(np.X)
+}

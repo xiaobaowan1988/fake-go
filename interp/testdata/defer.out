@@ -1,0 +1,16 @@
+1 <nil> false
+2 two false
+3 myerr 3 true
+5 <nil>
+0 recovered: runtime error: integer divide by zero
+body
+defer 2
+defer 1
+defer 0
+42
+outer recovered: second
+r: runtime error: index out of range [5] with length 3
+r: assignment to entry in nil map
+r: runtime error: invalid memory address or nil pointer dereference
+r: interface conversion: interface {} is string, not int
+r: runtime error: integer divide by zero true runtime error: integer divide by zero

@@ -1,0 +1,26 @@
+init 42
+16 9 [0 1 4]
+Sun Day2 Mon
+Mon 1 Mon
+[1 3 4 5 8 9]
+[[0 5] [0 0]] [[0 6] [0 0]]
+map[x:[1 2] y:[3]] 21
+a 0 0
+b 3 6
+c 2 9
+[apple fig pear]
+[{B 20} {C 25} {A 30}]
+0 1 2 
+30 true true
+[0 0 0 2] [0 0 0 2] 3 10
+[9 8 7] [8] 9
+true false
+0 strconv.Atoi: parsing "12x": invalid syntax
+99!
+big
+huge?
+g0g1g2
+0 0 true
+[a b] map[a:2 z:1] [x]|  3.14|+5
+&{1 <nil> <nil>} {Val:2 Left:<nil> Right:<nil>} main.Node{Val:3, Left:(*main.Node)(nil), Right:(*main.Node)(nil)}
+012

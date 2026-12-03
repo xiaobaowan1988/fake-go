@@ -1,0 +1,17 @@
+hello world true
+also writer 1
+[x > msg]
+42 base#42 42
+base#42 base#43
+7 12
+R G B P 1024 1048576 1073741824
+B 3 B|    G|R    |
+nil integer 5 integer 6 string GO
+slice 2 error not found stringer G other float64
+func 7
+find "b": not found false
+<nil>
+false true true
+[R B] [G] map[R:1]
+[R B] [R B] [2 3]
+wrapped: not found

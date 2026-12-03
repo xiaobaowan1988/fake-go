@@ -1,0 +1,102 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+)
+
+type MyErr struct{ Code int }
+
+func (e *MyErr) Error() string { return fmt.Sprintf("myerr %d", e.Code) }
+
+func mayFail(n int) error {
+	if n > 2 {
+		return &MyErr{n}
+	}
+	if n == 2 {
+		return errors.New("two")
+	}
+	return nil
+}
+
+func safeDiv(a, b int) (res int, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("recovered: %v", r)
+		}
+	}()
+	return a / b, nil
+}
+
+func deferOrder() {
+	for i := 0; i < 3; i++ {
+		defer fmt.Println("defer", i)
+	}
+	fmt.Println("body")
+}
+
+func modify() (x int) {
+	defer func() { x *= 2 }()
+	return 21
+}
+
+func nested() {
+	defer func() {
+		r := recover()
+		fmt.Println("outer recovered:", r)
+	}()
+	defer func() {
+		panic("second")
+	}()
+	panic("first")
+}
+
+func idx(a []int, i int) int { return a[i] }
+
+func main() {
+	for i := 1; i <= 3; i++ {
+		err := mayFail(i)
+		var me *MyErr
+		if e, ok := err.(*MyErr); ok {
+			me = e
+		}
+		fmt.Println(i, err, me != nil)
+	}
+	fmt.Println(safeDiv(10, 2))
+	fmt.Println(safeDiv(1, 0))
+	deferOrder()
+	fmt.Println(modify())
+	nested()
+
+	func() {
+		defer func() { fmt.Println("r:", recover()) }()
+		idx([]int{1, 2, 3}, 5)
+	}()
+	func() {
+		defer func() { fmt.Println("r:", recover()) }()
+		var m map[string]int
+		m["a"] = 1
+	}()
+	func() {
+		defer func() { fmt.Println("r:", recover()) }()
+		var p *MyErr
+		fmt.Println(p.Code)
+	}()
+	func() {
+		defer func() { fmt.Println("r:", recover()) }()
+		var i interface{} = "s"
+		_ = i.(int)
+	}()
+	func() {
+		defer func() {
+			r := recover()
+			err, ok := r.(error)
+			fmt.Println("r:", r, ok, err)
+		}()
+		a, b := 1, 0
+		fmt.Println(a / b)
+	}()
+	defer fmt.Println("deferred before exit is skipped? no: exit does not run defers")
+	os.Exit(3)
+}

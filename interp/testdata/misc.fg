@@ -1,0 +1,177 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+)
+
+type Stack struct{ items []int }
+
+func (s *Stack) Push(x int) { s.items = append(s.items, x) }
+func (s *Stack) Pop() int {
+	x := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return x
+}
+
+type Weekday int
+
+const (
+	Sunday Weekday = iota
+	Monday
+	Tuesday
+)
+
+func (d Weekday) String() string {
+	switch d {
+	case Sunday:
+		return "Sun"
+	case Monday:
+		return "Mon"
+	}
+	return "Day" + strconv.Itoa(int(d))
+}
+
+type Node struct {
+	Val         int
+	Left, Right *Node
+}
+
+func (n *Node) Insert(v int) *Node {
+	if n == nil {
+		return &Node{Val: v}
+	}
+	if v < n.Val {
+		n.Left = n.Left.Insert(v)
+	} else {
+		n.Right = n.Right.Insert(v)
+	}
+	return n
+}
+
+func (n *Node) Walk(f func(int)) {
+	if n == nil {
+		return
+	}
+	n.Left.Walk(f)
+	f(n.Val)
+	n.Right.Walk(f)
+}
+
+type Matrix [2][2]int
+
+var global = compute()
+var table = map[string][]int{"x": {1, 2}, "y": {3}}
+
+func compute() int { return base * 2 }
+
+var base = 21
+
+func variadic(prefix string, nums ...int) int {
+	t := 0
+	for _, n := range nums {
+		t += n
+	}
+	fmt.Println(prefix, len(nums), t)
+	return t
+}
+
+func init() { fmt.Println("init", global) }
+
+func main() {
+	s := &Stack{}
+	for i := 0; i < 5; i++ {
+		s.Push(i * i)
+	}
+	fmt.Println(s.Pop(), s.Pop(), s.items)
+
+	fmt.Println(Sunday, Tuesday, Weekday(1))
+	fmt.Printf("%v %d %s\n", Monday, Monday, Monday)
+
+	var root *Node
+	for _, v := range []int{5, 3, 8, 1, 4, 9} {
+		root = root.Insert(v)
+	}
+	var out []int
+	root.Walk(func(v int) { out = append(out, v) })
+	fmt.Println(out)
+
+	var m Matrix
+	m[0][1] = 5
+	m2 := m
+	m2[0][1] = 6
+	fmt.Println(m, m2)
+
+	fmt.Println(table, base)
+	variadic("a")
+	variadic("b", 1, 2, 3)
+	variadic("c", []int{4, 5}...)
+
+	words := []string{"pear", "apple", "fig"}
+	sort.Strings(words)
+	fmt.Println(words)
+	people := []struct {
+		Name string
+		Age  int
+	}{{"A", 30}, {"B", 20}, {"C", 25}}
+	sort.Slice(people, func(i, j int) bool { return people[i].Age < people[j].Age })
+	fmt.Println(people)
+
+	var funcs []func() int
+	for i := 0; i < 3; i++ {
+		funcs = append(funcs, func() int { return i })
+	}
+	for _, f := range funcs {
+		fmt.Print(f(), " ")
+	}
+	fmt.Println()
+
+	x := 10
+	ptr := &x
+	*ptr += 5
+	pp := &ptr
+	**pp *= 2
+	fmt.Println(x, *ptr == x, ptr == *pp)
+
+	sl := make([]int, 3, 10)
+	sl2 := append(sl, 1)
+	sl3 := append(sl, 2)
+	fmt.Println(sl2, sl3, len(sl), cap(sl))
+	copy(sl, []int{9, 8, 7, 6})
+	fmt.Println(sl, sl[1:2], cap(sl[1:2]))
+
+	type pair struct{ a, b int }
+	set := map[pair]bool{{1, 2}: true}
+	fmt.Println(set[pair{1, 2}], set[pair{2, 1}])
+
+	n, err := strconv.Atoi("12x")
+	fmt.Println(n, err)
+	fmt.Println(strconv.Itoa(99) + "!")
+
+	switch x := 5; {
+	case x > 3:
+		fmt.Println("big")
+		fallthrough
+	case x > 100:
+		fmt.Println("huge?")
+	default:
+		fmt.Println("default")
+	}
+	i := 0
+loop:
+	if i < 3 {
+		fmt.Print("g", i)
+		i++
+		goto loop
+	}
+	fmt.Println()
+	var nilm map[string]int
+	fmt.Println(nilm["q"], len(nilm), nilm == nil)
+	fmt.Printf("%v %v %s|%6.2f|%+d\n", []string{"a", "b"}, map[string]int{"z": 1, "a": 2}, []string{"x"}, 3.14159, 5)
+	fmt.Printf("%v %+v %#v\n", &Node{Val: 1}, Node{Val: 2}, Node{Val: 3})
+	for i := range 3 {
+		fmt.Print(i)
+	}
+	fmt.Println()
+}

@@ -1,0 +1,117 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+type Visitor func(depth int, name string) bool
+
+type Tree struct {
+	Name     string
+	Children []*Tree
+}
+
+func (t *Tree) Visit(v Visitor) { t.visit(0, v) }
+func (t *Tree) visit(d int, v Visitor) {
+	if !v(d, t.Name) {
+		return
+	}
+	for _, c := range t.Children {
+		c.visit(d+1, v)
+	}
+}
+
+func compose(fs ...func(int) int) func(int) int {
+	return func(x int) int {
+		for _, f := range fs {
+			x = f(x)
+		}
+		return x
+	}
+}
+
+func memo() func(int) int {
+	cache := map[int]int{}
+	var fib func(int) int
+	fib = func(n int) int {
+		if n < 2 {
+			return n
+		}
+		if v, ok := cache[n]; ok {
+			return v
+		}
+		r := fib(n-1) + fib(n-2)
+		cache[n] = r
+		return r
+	}
+	return fib
+}
+
+func gen(n int) []func() int {
+	var out []func() int
+	for i := 0; i < n; i++ {
+		j := i * 10
+		out = append(out, func() int { j++; return i + j })
+	}
+	return out
+}
+
+func multi() (int, string, error) { return 1, "two", nil }
+
+func sum(xs ...int) (t int) {
+	defer func() { t += 1000 }()
+	for _, x := range xs {
+		t += x
+	}
+	return
+}
+
+func apply(f func(string) string, s string) string { return f(s) }
+
+func hanoi(n int, from, to, via string, moves *int) {
+	if n == 0 {
+		return
+	}
+	hanoi(n-1, from, via, to, moves)
+	*moves++
+	hanoi(n-1, via, to, from, moves)
+}
+
+func main() {
+	t := &Tree{"root", []*Tree{{"a", []*Tree{{"a1", nil}}}, {"b", nil}}}
+	t.Visit(func(d int, n string) bool {
+		fmt.Println(strings.Repeat("  ", d) + n)
+		return n != "a"
+	})
+	inc := func(x int) int { return x + 1 }
+	dbl := func(x int) int { return x * 2 }
+	fmt.Println(compose(inc, dbl, inc)(5), compose()(5))
+	fib := memo()
+	fmt.Println(fib(50))
+	for _, g := range gen(3) {
+		fmt.Print(g(), g(), " ")
+	}
+	fmt.Println()
+	a, b, c := multi()
+	fmt.Println(a, b, c)
+	fmt.Println(multi())
+	fmt.Println(sum(1, 2, 3), sum())
+	fmt.Println(apply(strings.ToUpper, "up"), apply(strings.TrimSpace, "  x "))
+	moves := 0
+	hanoi(10, "A", "C", "B", &moves)
+	fmt.Println("moves", moves)
+
+	var fn func()
+	fmt.Println(fn == nil)
+	defer fmt.Println("deferred 1")
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println("recovered:", r)
+			os.Exit(0)
+		}
+	}()
+	fn()
+	fmt.Println("unreachable")
+}

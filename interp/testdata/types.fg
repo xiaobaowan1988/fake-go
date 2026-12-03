@@ -1,0 +1,145 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type Reader interface{ Read() string }
+type Writer interface{ Write(s string) int }
+type ReadWriter interface {
+	Reader
+	Writer
+}
+
+type File struct {
+	data []string
+}
+
+func (f *File) Read() string {
+	if len(f.data) == 0 {
+		return ""
+	}
+	s := f.data[0]
+	f.data = f.data[1:]
+	return s
+}
+func (f *File) Write(s string) int { f.data = append(f.data, s); return len(s) }
+
+type Logger struct {
+	Writer
+	prefix string
+}
+
+func (l Logger) Log(s string) { l.Write(l.prefix + s) }
+
+type Base struct{ ID int }
+
+func (b *Base) SetID(i int) { b.ID = i }
+func (b Base) Describe() string { return fmt.Sprint("base#", b.ID) }
+
+type Derived struct {
+	*Base
+	Name string
+}
+
+type Op func(int, int) int
+
+func (o Op) Apply(a, b int) int { return o(a, b) }
+
+type Color int
+
+const (
+	Red Color = iota + 1
+	Green
+	Blue
+	_
+	Purple
+)
+
+const (
+	KB = 1 << (10 * (iota + 1))
+	MB
+	GB
+)
+
+func classify(v interface{}) string {
+	switch x := v.(type) {
+	case nil:
+		return "nil"
+	case int, int64:
+		return fmt.Sprintf("integer %v", x)
+	case string:
+		return "string " + strings.ToUpper(x)
+	case []int:
+		return fmt.Sprint("slice ", len(x))
+	case error:
+		return "error " + x.Error()
+	case fmt.Stringer:
+		return "stringer " + x.String()
+	case func() int:
+		return fmt.Sprint("func ", x())
+	default:
+		return fmt.Sprintf("other %T", x)
+	}
+}
+
+func (c Color) String() string { return [...]string{"?", "R", "G", "B", "_", "P"}[c] }
+
+var ErrNotFound = errors.New("not found")
+
+func find(k string) (int, error) {
+	if k == "a" {
+		return 1, nil
+	}
+	return 0, fmt.Errorf("find %q: %v", k, ErrNotFound)
+}
+
+func main() {
+	f := &File{}
+	var rw ReadWriter = f
+	rw.Write("hello")
+	rw.Write("world")
+	var r Reader = rw
+	fmt.Println(r.Read(), rw.Read(), rw.Read() == "")
+	if w, ok := r.(Writer); ok {
+		fmt.Println("also writer", w.Write("x"))
+	}
+	l := Logger{f, "> "}
+	l.Log("msg")
+	fmt.Println(f.data)
+
+	d := Derived{&Base{1}, "d"}
+	d.SetID(42)
+	fmt.Println(d.ID, d.Describe(), d.Base.ID)
+	desc := d.Describe
+	d.SetID(43)
+	fmt.Println(desc(), d.Describe())
+
+	add := Op(func(a, b int) int { return a + b })
+	fmt.Println(add.Apply(3, 4), Op(func(a, b int) int { return a * b }).Apply(3, 4))
+
+	fmt.Println(Red, Green, Blue, Purple, KB, MB, GB)
+	fmt.Printf("%v %d %s|%5s|%-5v|\n", Blue, Blue, Blue, Green, Red)
+
+	fmt.Println(classify(nil), classify(5), classify(int64(6)), classify("go"))
+	fmt.Println(classify([]int{1, 2}), classify(ErrNotFound), classify(Green), classify(3.5))
+	fmt.Println(classify(func() int { return 7 }))
+
+	if _, err := find("b"); err != nil {
+		fmt.Println(err, err == ErrNotFound)
+	}
+	_, err := find("a")
+	fmt.Println(err)
+
+	var np *File
+	var rr Reader = np
+	fmt.Println(rr == nil, np == nil, rr != nil)
+
+	ss := []fmt.Stringer{Red, Blue}
+	fmt.Println(ss, []Color{Green}, map[Color]int{Red: 1})
+	fmt.Printf("%v %s %d\n", ss, ss, []Color{Green, Blue})
+	var e error = fmt.Errorf("wrapped: %w", ErrNotFound)
+	fmt.Println(e)
+}

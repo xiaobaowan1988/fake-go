@@ -1,0 +1,37 @@
+{100 2} {100 2} true true
+false
+2 2 map[{a {1 2}}:2 {b {0 0}}:5]
+int str float pt bool true
+tom: meow other: meow
+enter a
+in a
+leave a
+inner orig
+caught re-orig
+12 <nil>
+range copy: 3
+range slice: 100
+...
+.#.
+...
+Hello world 11 101 e 98 b
+[{the 3} {brown 1} {dog 1}]
+{50 2} {1 2}
+{7 6} &{7 6}
+&{7 6} &{X:7 Y:6} *main.Pt *main.Pt []interface {}
+0003.142|+1.23e+04|6869|6869|0xff|'x'|[true false]
+  z|'y' |010|false| true|{}|[1 -1]
+%!s(<nil>) [<nil>] map[]
+%!d(string=str) %!s(int=5)
+%!d(MISSING)
+1 %!d(MISSING)
+no verbs
+%!(EXTRA int=1, string=a) 99.50%|-5|200
+a1 2bc3.5 <nil> 120 x 1
+
+2 3
+1 [9 0 0]
+final recover: true
+defer arg 4 2
+defer arg 2 1
+defer arg 0 0

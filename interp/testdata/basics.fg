@@ -1,0 +1,162 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+type Point struct{ X, Y int }
+
+func (p Point) Add(q Point) Point { return Point{p.X + q.X, p.Y + q.Y} }
+func (p *Point) Scale(k int)      { p.X *= k; p.Y *= k }
+func (p Point) String() string    { return fmt.Sprintf("(%d,%d)", p.X, p.Y) }
+
+type Shape interface {
+	Area() float64
+	Name() string
+}
+
+type Rect struct{ W, H float64 }
+type Circle struct{ R float64 }
+
+func (r Rect) Area() float64    { return r.W * r.H }
+func (r Rect) Name() string     { return "rect" }
+func (c *Circle) Area() float64 { return 3 * c.R * c.R }
+func (c *Circle) Name() string  { return "circle" }
+
+type Animal struct{ Name string }
+
+func (a Animal) Speak() string { return a.Name + " makes a sound" }
+
+type Dog struct {
+	Animal
+	Breed string
+}
+
+func quicksort(a []int) {
+	if len(a) < 2 {
+		return
+	}
+	p := a[len(a)/2]
+	i, j := 0, len(a)-1
+	for i <= j {
+		for a[i] < p {
+			i++
+		}
+		for a[j] > p {
+			j--
+		}
+		if i <= j {
+			a[i], a[j] = a[j], a[i]
+			i++
+			j--
+		}
+	}
+	quicksort(a[:j+1])
+	quicksort(a[i:])
+}
+
+func counter() func() int {
+	c := 0
+	return func() int {
+		c++
+		return c
+	}
+}
+
+func divmod(a, b int) (q, r int) {
+	q = a / b
+	r = a % b
+	return
+}
+
+func main() {
+	p := Point{1, 2}
+	q := p.Add(Point{10, 20})
+	q.Scale(2)
+	fmt.Println(p, q)
+	fmt.Printf("%v %+v %d\n", p, struct{ A, B int }{1, 2}, q.X)
+
+	shapes := []Shape{Rect{3, 4}, &Circle{2}}
+	total := 0.0
+	for _, s := range shapes {
+		fmt.Println(s.Name(), s.Area())
+		total += s.Area()
+	}
+	fmt.Println("total", total)
+
+	d := Dog{Animal{"Rex"}, "lab"}
+	fmt.Println(d.Speak(), d.Name, d)
+
+	a := []int{5, 2, 8, 1, 9, 3, 7}
+	quicksort(a)
+	fmt.Println(a, len(a), cap(a))
+
+	c := counter()
+	c()
+	c()
+	fmt.Println(c())
+
+	m := map[string]int{"a": 1, "b": 2}
+	m["c"] = 3
+	delete(m, "a")
+	v, ok := m["zz"]
+	fmt.Println(m, len(m), v, ok)
+
+	var sb strings.Builder
+	for i := 0; i < 3; i++ {
+		sb.WriteString(fmt.Sprint(i))
+	}
+	fmt.Println(sb.String(), strings.ToUpper("abc"), strings.Split("a,b,c", ","))
+
+	qq, rr := divmod(17, 5)
+	fmt.Println(qq, rr)
+
+	var arr [3]int
+	b := arr
+	b[0] = 7
+	fmt.Println(arr, b, arr == b)
+
+	s := "héllo"
+	for i, r := range s {
+		fmt.Print(i, ":", string(r), " ")
+	}
+	fmt.Println(len(s), []byte("hi"), []rune("hé"))
+
+	var x uint8 = 250
+	x += 10
+	var y int8 = 127
+	y++
+	fmt.Println(x, y, 7/2, -7/2, 7%3, -7%3, 1<<10, 0xff&^0x0f)
+	f := 10.0 / 4
+	fmt.Println(f, float64(7)/2, int(f*1.596), 1e6, 1e-7, 123456789.0)
+	fmt.Printf("%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U\n", 42, 42, 42, 255, 255, 8, 5, 'A', "hi", 0x1F600)
+	fmt.Printf("%8.3f|%-8.2f|%e|%g|%t|%s|%v|%T\n", 3.14159, 2.5, 123456.789, 0.000001234, true, "s", nil, p)
+
+labeled:
+	for i := 0; i < 3; i++ {
+		for j := 0; j < 3; j++ {
+			if j == 2 {
+				continue labeled
+			}
+			if i == 2 {
+				break labeled
+			}
+			fmt.Print(i, j, ";")
+		}
+	}
+	fmt.Println()
+
+	var iface interface{} = 42
+	switch t := iface.(type) {
+	case string:
+		fmt.Println("string", t)
+	case int:
+		fmt.Println("int", t+1)
+	}
+	if s, ok := iface.(string); !ok {
+		fmt.Printf("%q %v\n", s, ok)
+	}
+	var e error
+	fmt.Println(e == nil, e)
+}
