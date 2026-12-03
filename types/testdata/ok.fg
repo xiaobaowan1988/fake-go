@@ -1,0 +1,403 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	m "math"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+)
+
+const Pi2 = m.Pi * 2
+
+const (
+	A = iota
+	B
+	C
+	_
+	E
+)
+
+const (
+	KB = 1 << (10 * (iota + 1))
+	MB
+)
+
+type Weekday int
+
+const (
+	Sunday Weekday = iota
+	Monday
+)
+
+func (d Weekday) String() string {
+	switch d {
+	case Sunday:
+		return "Sun"
+	case Monday:
+		return "Mon"
+	}
+	return "?"
+}
+
+type Shape interface {
+	Area() float64
+	Perimeter() float64
+}
+
+type Named interface {
+	Name() string
+}
+
+type NamedShape interface {
+	Shape
+	Named
+}
+
+type Rect struct {
+	W, H float64
+}
+
+func (r Rect) Area() float64      { return r.W * r.H }
+func (r Rect) Perimeter() float64 { return 2 * (r.W + r.H) }
+func (r Rect) Name() string       { return "rect" }
+
+type Circle struct{ R float64 }
+
+func (c *Circle) Area() float64      { return m.Pi * c.R * c.R }
+func (c *Circle) Perimeter() float64 { return 2 * m.Pi * c.R }
+
+type Base struct {
+	ID   int
+	name string
+}
+
+func (b *Base) SetName(n string) { b.name = n }
+func (b Base) GetName() string   { return b.name }
+
+type Derived struct {
+	Base
+	*Rect
+	Extra []int
+}
+
+type Node struct {
+	Val         int
+	Left, Right *Node
+}
+
+func (n *Node) Insert(v int) *Node {
+	if n == nil {
+		return &Node{Val: v}
+	}
+	if v < n.Val {
+		n.Left = n.Left.Insert(v)
+	} else {
+		n.Right = n.Right.Insert(v)
+	}
+	return n
+}
+
+type Stack struct {
+	items []int
+}
+
+func (s *Stack) Push(x int) { s.items = append(s.items, x) }
+func (s *Stack) Pop() (int, bool) {
+	if len(s.items) == 0 {
+		return 0, false
+	}
+	x := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return x, true
+}
+
+type Handler func(string) error
+
+type MyErr struct{ msg string }
+
+func (e *MyErr) Error() string { return e.msg }
+
+var global = compute()
+var a1, b1 = pair()
+var (
+	counter int
+	names   = []string{"x", "y"}
+	lookup  = map[string]int{"a": 1, "b": 2}
+	table   = [...]float64{1, 2.5, 3}
+	matrix  [3][3]int
+)
+
+func compute() int { return len(names) * 2 }
+func pair() (int, string) { return 1, "one" }
+
+func divmod(a, b int) (q, r int) {
+	q = a / b
+	r = a % b
+	return
+}
+
+func sum(xs ...int) (total int) {
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+
+func fail(code int) error {
+	if code == 0 {
+		return nil
+	}
+	return &MyErr{"failed"}
+}
+
+func fact(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	return n * fact(n-1)
+}
+
+func loopForever() int {
+	for {
+	}
+}
+
+func sw(x int) string {
+	switch {
+	case x < 0:
+		return "neg"
+	default:
+		return "pos"
+	}
+}
+
+func panics() int {
+	panic("boom")
+}
+
+func apply(f func(int) int, v int) int { return f(v) }
+
+func counterGen() func() int {
+	c := 0
+	return func() int {
+		c++
+		return c
+	}
+}
+
+func describe(i interface{}) string {
+	switch v := i.(type) {
+	case int:
+		return fmt.Sprint(v + 1)
+	case string, []byte:
+		return fmt.Sprint(v)
+	case nil:
+		return "nil"
+	case error:
+		return v.Error()
+	case fmt.Stringer:
+		return v.String()
+	default:
+		return "other"
+	}
+}
+
+func main() {
+	// constants and untyped arithmetic
+	var f32 float32 = 1.5
+	var u8 uint8 = 255
+	var r rune = 'x'
+	var b byte = 'a'
+	x := 1 << 3
+	y := 2.5 * 2
+	z := 7 / 2
+	w := 7 / 2.0
+	_, _, _, _, _, _, _, _ = f32, u8, r, b, x, y, z, w
+	const big = 1 << 62
+	var i64 int64 = big
+	_ = i64 + 1
+	_ = Pi2 > 6
+	_ = KB + MB + A + B + C + E
+	_ = len("héllo") + len([3]int{})
+
+	// strings
+	s := "hello" + ", " + "world"
+	_ = s[1:3] + string(s[0]) + string(r)
+	_ = []byte(s)
+	_ = []rune(s)
+	_ = strings.ToUpper(s) == "HELLO"
+	for i, c := range s {
+		_, _ = i, c
+	}
+
+	// composite literals
+	pts := []Rect{{1, 2}, {W: 3, H: 4}}
+	ptrs := []*Rect{{1, 2}, {3, 4}}
+	mp := map[string][]int{"a": {1, 2}, "b": nil}
+	nested := map[Rect]string{{1, 2}: "r"}
+	arr := [...]string{2: "c", 0: "a"}
+	anon := struct {
+		a int
+		b string
+	}{1, "x"}
+	_, _, _, _, _ = pts, ptrs, mp, nested, anon
+	_ = arr[0] + arr[2]
+	d := Derived{Base: Base{ID: 1}, Rect: &Rect{1, 2}}
+	d.SetName("n")
+	_ = d.GetName() + d.Name() + fmt.Sprint(d.ID, d.W, d.Area())
+
+	// interfaces
+	var sh Shape = Rect{1, 2}
+	var ns NamedShape = Rect{3, 4}
+	sh = &Circle{R: 1}
+	sh = ns
+	_ = sh.Area() + ns.Perimeter()
+	if rc, ok := sh.(Rect); ok {
+		_ = rc.W
+	}
+	_ = sh.(NamedShape).Name()
+	var e error = &MyErr{"x"}
+	var e2 error = errors.New("e")
+	_, _ = e, e2
+	_ = fail(1) != nil
+	var st fmt.Stringer = Monday
+	_ = st.String() + describe(3) + describe(Sunday)
+
+	// pointers and methods
+	rect := Rect{1, 2}
+	pr := &rect
+	pr.W = 10
+	_ = (*pr).H + pr.Area()
+	var root *Node
+	for _, v := range []int{5, 3, 8} {
+		root = root.Insert(v)
+	}
+	var stack Stack
+	stack.Push(1)
+	if v, ok := stack.Pop(); ok {
+		_ = v
+	}
+	mutex := sync.Mutex{}
+	mutex.Lock()
+	mutex.Unlock()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+	}()
+	wg.Wait()
+
+	// functions
+	q, rem := divmod(7, 2)
+	_ = q + rem + sum() + sum(1, 2, 3) + sum([]int{1, 2}...) + fact(5)
+	_ = apply(func(n int) int { return n * 2 }, 3)
+	gen := counterGen()
+	_ = gen() + gen()
+	var h Handler = func(s string) error { return errors.New(s) }
+	_ = h("x")
+	fmt.Println(divmod(9, 4))
+	fmt.Println("done", x, s)
+	fmt.Printf("%d %s\n", 1, "a")
+
+	// maps, slices, channels
+	counts := make(map[string]int)
+	counts["a"]++
+	counts["b"] += 2
+	if n, ok := counts["a"]; ok && n > 0 {
+		delete(counts, "a")
+	}
+	_ = len(counts)
+	sl := make([]int, 3, 10)
+	sl = append(sl, 1, 2)
+	sl = append(sl, sl...)
+	copy(sl, []int{9})
+	_ = cap(sl) + len(sl[1:2:3])
+	bs := append([]byte("ab"), "cd"...)
+	_ = bs
+	sort.Ints(sl)
+	grid := make([][]int, 2)
+	grid[0] = make([]int, 2)
+	grid[0][1] = 5
+	matrix[1][2] = 3
+
+	ch := make(chan int, 2)
+	var send chan<- int = ch
+	var recv <-chan int = ch
+	send <- 1
+	v1 := <-recv
+	v2, ok2 := <-ch
+	_, _, _ = v1, v2, ok2
+	done := make(chan struct{})
+	go func() {
+		close(done)
+	}()
+	select {
+	case <-done:
+	case v := <-ch:
+		_ = v
+	case ch <- 1:
+	default:
+	}
+	for v := range ch {
+		_ = v
+		break
+	}
+
+	// control flow
+	for i := 0; i < 3; i++ {
+		if i == 1 {
+			continue
+		}
+	}
+	for i := range 3 {
+		_ = i
+	}
+	for k, v := range lookup {
+		_, _ = k, v
+	}
+	for range sl {
+	}
+	var iface interface{} = 1
+	if n, ok := iface.(int); ok && n > 0 {
+		_ = n
+	} else if s, ok := iface.(string); ok {
+		_ = s
+	}
+outer:
+	for i := 0; i < 3; i++ {
+		for j := 0; j < 3; j++ {
+			switch {
+			case j == 1:
+				continue outer
+			case i == 2:
+				break outer
+			}
+		}
+	}
+	switch x {
+	case 1, 2:
+		x++
+		fallthrough
+	case 3:
+		x--
+	default:
+	}
+	switch s := fmt.Sprint(x); s {
+	case "a":
+	}
+	if x > 100 {
+		goto end
+	}
+	counter++
+end:
+	if len(os.Args) > 5 {
+		os.Exit(1)
+	}
+	_ = counter + global + a1 + len(b1) + int(Sunday) + len(table) + len(matrix)
+	_ = loopForever
+	_ = sw(1)
+	_ = panics
+}
