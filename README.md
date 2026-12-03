@@ -34,7 +34,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [ ] 4. Interfaces and method sets
 - [x] 5. Goroutines, channels, select, sync, virtual-clock time.Sleep
 - [x] 6. Bytecode VM (hybrid: compiled functions + tree-walker fallback)
-- [ ] 7. Garbage collector
+- [x] 7. Garbage collector (standalone teaching demo, package `gc`, `fakego gc`)
 - [x] 8. Multi-file / multi-package programs (`loader`) and a larger stdlib subset
 - [x] 9. Self-hosting: the whole toolchain (lexer, parser, checker, loader, interpreter, bytecode VM) runs on itself
 - [x] 10. Generics: type parameters, constraints, inference, generic types and methods (by instantiation)
@@ -119,6 +119,17 @@ is instantiated and then against the concrete type arguments (so operations the
 constraint does not allow are accepted); inference from assignment context
 and generic aliases are not supported; `maps.Keys`/`slices.Sorted` need
 range-over-func and are missing.
+
+### Garbage collector demo (stage 7)
+
+The interpreter lets Go's own collector manage memory, so package `gc` is a
+self-contained simulation for learning: a fixed-size heap of objects with
+pointer fields and roots, with (1) stop-the-world mark-sweep, (2) incremental
+tri-color marking with a Dijkstra insertion write barrier (a test shows a live
+object being lost without the barrier), allocate-black, and root re-scanning,
+and (3) Cheney's copying collector on raw word memory with forwarding
+addresses. Tests check safety against an independent reachability oracle under
+a randomized mutator. Run `go run ./cmd/fakego gc` for a narrated walk-through.
 
 ### Concurrency (stage 5)
 

@@ -20,6 +20,7 @@ commands:
   lex <file>    print the token stream of a source file ("-" reads stdin)
   parse <file>  print the syntax tree of a source file ("-" reads stdin)
   check <file|dir>  type-check a source file or package ("-" reads stdin)
+  gc            walk through the garbage collector demos (package gc)
   run <file|dir> [args...]  type-check and run a program (a directory is one package)
 `
 
@@ -29,6 +30,8 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "gc":
+		os.Exit(runGC())
 	case "run":
 		if len(os.Args) < 3 {
 			fmt.Fprint(os.Stderr, usage)
