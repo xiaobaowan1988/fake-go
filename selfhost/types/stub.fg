@@ -79,6 +79,7 @@ func IsLower(r rune) bool
 func IsPunct(r rune) bool
 func ToUpper(r rune) rune
 func ToLower(r rune) rune
+func ToTitle(r rune) rune
 `,
 	"unicode/utf8": `package utf8
 
@@ -144,6 +145,8 @@ func FormatFloat(f float64, fmt byte, prec, bitSize int) string
 func ParseInt(s string, base int, bitSize int) (int64, error)
 func ParseBool(str string) (bool, error)
 func Unquote(s string) (string, error)
+func QuoteRune(r rune) string
+func FormatUint(i uint64, base int) string
 func FormatBool(b bool) string
 `,
 	"math": `package math
@@ -214,6 +217,7 @@ func TrimPrefix(s, prefix string) string
 func TrimSuffix(s, suffix string) string
 func EqualFold(s, t string) bool
 func Title(s string) string
+func Map(mapping func(rune) rune, s string) string
 func TrimLeft(s, cutset string) string
 func TrimRight(s, cutset string) string
 func SplitN(s, sep string, n int) []string
@@ -270,6 +274,7 @@ type DirEntry interface {
 }
 
 type FileInfo interface {
+	Name() string
 	IsDir() bool
 }
 
@@ -293,6 +298,7 @@ func Strings(x []string)
 func Float64s(x []float64)
 func Slice(x any, less func(i, j int) bool)
 func SearchInts(a []int, x int) int
+func Search(n int, f func(int) bool) int
 func SliceStable(x any, less func(i, j int) bool)
 
 type Interface interface {

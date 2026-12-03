@@ -254,6 +254,22 @@ func init() {
 		return ret(p, in.goErr(err))
 	}
 
+	natives["strings.Map"] = func(in *Interp, a []Value) []Value {
+		return ret(strings.Map(func(r rune) rune {
+			return rune(in.callWith(a[0], nil, false, []Value{int64(r)})[0].(int64))
+		}, a[1].(string)))
+	}
+	natives["unicode.ToTitle"] = func(in *Interp, a []Value) []Value { return ret(int64(unicode.ToTitle(rune(a[0].(int64))))) }
+	natives["strconv.QuoteRune"] = func(in *Interp, a []Value) []Value { return ret(strconv.QuoteRune(rune(a[0].(int64)))) }
+	natives["strconv.FormatUint"] = func(in *Interp, a []Value) []Value {
+		return ret(strconv.FormatUint(a[0].(uint64), int(a[1].(int64))))
+	}
+	natives["sort.Search"] = func(in *Interp, a []Value) []Value {
+		return ret(int64(sort.Search(int(a[0].(int64)), func(i int) bool {
+			return in.callWith(a[1], nil, false, []Value{int64(i)})[0].(bool)
+		})))
+	}
+
 	// ---- strings extras
 	natives["strings.TrimLeft"] = func(in *Interp, a []Value) []Value {
 		return ret(strings.TrimLeft(a[0].(string), a[1].(string)))

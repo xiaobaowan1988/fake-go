@@ -36,7 +36,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [x] 6. Bytecode VM (hybrid: compiled functions + tree-walker fallback)
 - [ ] 7. Garbage collector
 - [x] 8. Multi-file / multi-package programs (`loader`) and a larger stdlib subset
-- [ ] 9. Self-hosting (front end done and type-checks itself; the interpreter is not self-hosted)
+- [x] 9. Self-hosting: the whole toolchain (lexer, parser, checker, loader, interpreter, bytecode VM) runs on itself
 
 ## Type checker notes
 
@@ -192,6 +192,25 @@ To make that possible the stub library gained `go/constant`, `go/token`
 found a VM bug: a fresh aggregate variable defined in a loop reused the previous
 iteration's object, so `&v` pointers aliased (`testdata/aggloop.fg`).
 
-What is not self-hosted: the interpreter and VM (`interp/`), which would need
-reflection-like type switches over Go standard library types, and the `fakego`
-command's `run`, which depends on it.
+### Self-hosted interpreter
+
+`selfhost/interp` is the interpreter itself (tree walker, bytecode compiler and
+VM, scheduler, natives) copied from `interp/`, and `selfhost/fakego` now has
+`check` and `run`:
+
+    fakego run selfhost/fakego run examples/fizzbuzz.fg
+
+runs fizzbuzz on the interpreter written in fake-go, which runs on the Go
+interpreter. `TestSelfHostedInterpreter` runs all golden programs that way
+(goroutines, deadlock detection, panics and exit codes, the bytecode VM
+included) and `TestSelfHostedFixedPoint` goes one level deeper (the self-hosted
+toolchain running the self-hosted toolchain). Each level costs roughly 20-50x
+(fizzbuzz two levels deep takes about a minute).
+
+To get there the interpreter's own source had to stay within the language: it
+no longer uses the built-in `min`, and the stub library gained `strings.Map`,
+`unicode.ToTitle`, `sort.Search`, `strconv.QuoteRune/FormatUint`.
+The only parts that are not plain copies are `ast.Dump`/`ast.Inspect` and
+`go/constant`, which the Go host provides natively (no reflection, no big
+numbers in this language). Run `selfhost/sync.sh` after changing a mirrored Go
+package.

@@ -314,3 +314,49 @@ func TestSelfCheck(t *testing.T) {
 		t.Fatalf("exit %d: %q", code, serr.String())
 	}
 }
+
+// TestSelfHostedInterpreter runs every golden program on the interpreter
+// written in fake-go (selfhost/interp, driven by selfhost/fakego), which itself
+// runs on the Go interpreter, and requires the recorded output and exit code.
+func TestSelfHostedInterpreter(t *testing.T) {
+	prog, errs := loader.Load("../selfhost/fakego")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	files, _ := filepath.Glob("testdata/*.fg")
+	for _, file := range files {
+		t.Run(filepath.Base(file), func(t *testing.T) {
+			want, _ := os.ReadFile(strings.TrimSuffix(file, ".fg") + ".out")
+			wantCode := 0
+			if b, err := os.ReadFile(strings.TrimSuffix(file, ".fg") + ".code"); err == nil {
+				wantCode, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+			var out, serr bytes.Buffer
+			in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+			in.Stdout, in.Stderr, in.Args = &out, &serr, []string{"run", file}
+			code := in.Run()
+			if out.String() != string(want) || code != wantCode {
+				t.Errorf("exit %d (want %d)\n--- got ---\n%s\n--- want ---\n%s\nstderr: %s", code, wantCode, out.String(), want, serr.String())
+			}
+		})
+	}
+}
+
+// TestSelfHostedFixedPoint goes one level deeper: the self-hosted toolchain
+// runs the self-hosted toolchain, which type-checks a program.
+func TestSelfHostedFixedPoint(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	prog, errs := loader.Load("../selfhost/fakego")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var out, serr bytes.Buffer
+	in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+	in.Stdout, in.Stderr = &out, &serr
+	in.Args = []string{"run", "../selfhost/fakego", "check", "../examples/fizzbuzz.fg"}
+	if code := in.Run(); code != 0 || serr.Len() > 0 {
+		t.Fatalf("exit %d: %s", code, serr.String())
+	}
+}

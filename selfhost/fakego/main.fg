@@ -1,23 +1,37 @@
-// Command fakego (self-hosted) loads and type-checks a program, exactly like
-// `fakego check <file|dir>`: multi-file packages, local imports, the lot.
+// Command fakego (self-hosted) is the fake-go toolchain written in fake-go:
+// it loads, type-checks and runs programs on the self-hosted interpreter.
 package main
 
 import (
 	"fmt"
 	"os"
 
+	"github.com/xiaobaowan1988/fake-go/selfhost/interp"
 	"github.com/xiaobaowan1988/fake-go/selfhost/loader"
 )
 
+const usage = "usage: fakego check <file|dir>\n       fakego run <file|dir> [args...]"
+
 func main() {
-	if len(os.Args) != 3 || os.Args[1] != "check" {
-		fmt.Fprintln(os.Stderr, "usage: fakego check <file|dir>")
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if _, errs := loader.Load(os.Args[2]); len(errs) > 0 {
+	prog, errs := loader.Load(os.Args[2])
+	if len(errs) > 0 {
 		for _, e := range errs {
 			fmt.Fprintln(os.Stderr, e)
 		}
 		os.Exit(1)
+	}
+	switch os.Args[1] {
+	case "check":
+	case "run":
+		in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+		in.Args = os.Args[3:]
+		os.Exit(in.Run())
+	default:
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
 	}
 }

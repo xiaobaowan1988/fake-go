@@ -150,7 +150,10 @@ func copyBuiltin(dst Slice, src Value, et types.Type) int64 {
 	} else {
 		from = append([]Value(nil), src.(Slice).elems()...)
 	}
-	n := min(dst.len, len(from))
+	n := dst.len
+	if len(from) < n {
+		n = len(from)
+	}
 	for i := 0; i < n; i++ {
 		dst.base.elems[dst.off+i] = copyAs(from[i], et)
 	}

@@ -18,3 +18,4 @@ copy ast selfhost/ast ast print
 copy parser selfhost/parser parser
 copy loader selfhost/loader loader
 copy types selfhost/types assign call checker const exports expr lookup object operand stmt stub type typexpr universe
+copy interp selfhost/interp builtin expr format interp native native_const native_dump native_io sched stmt value vm_compile vm_run
