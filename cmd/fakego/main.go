@@ -1,0 +1,59 @@
+// Command fakego is the fake-go toolchain entry point.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/xiaobaowan1988/fake-go/lexer"
+)
+
+const usage = `usage: fakego <command> [file]
+
+commands:
+  lex <file>    print the token stream of a source file ("-" reads stdin)
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "lex":
+		if len(os.Args) != 3 {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		os.Exit(runLex(os.Args[2]))
+	default:
+		fmt.Fprintf(os.Stderr, "fakego: unknown command %q\n\n%s", os.Args[1], usage)
+		os.Exit(2)
+	}
+}
+
+func runLex(path string) int {
+	var src []byte
+	var err error
+	if path == "-" {
+		src, err = io.ReadAll(os.Stdin)
+	} else {
+		src, err = os.ReadFile(path)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fakego:", err)
+		return 1
+	}
+	toks, errs := lexer.Tokenize(src)
+	for _, t := range toks {
+		fmt.Printf("%-8s %-12s %q\n", t.Pos, t.Type, t.Literal)
+	}
+	for _, e := range errs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+	}
+	if len(errs) > 0 {
+		return 1
+	}
+	return 0
+}
