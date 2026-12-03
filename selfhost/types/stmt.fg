@@ -555,7 +555,10 @@ func (c *Checker) declStmt(d *ast.GenDecl) {
 	case token.TYPE:
 		for _, sp := range d.Specs {
 			spec := sp.(*ast.TypeSpec)
-			obj := &TypeName{c.newObject(spec.Name)}
+			obj := &TypeName{object: c.newObject(spec.Name)}
+			if spec.TParams != nil {
+				c.errorf(spec.Name.Pos(), "generic type cannot be declared inside a function")
+			}
 			c.declare(scope, spec.Name, obj) // visible inside its own definition
 			if spec.Assign {
 				obj.typ = c.typ(spec.Type)

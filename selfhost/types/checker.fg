@@ -62,6 +62,12 @@ type Info struct {
 	// Implicits maps an *ast.ImportSpec to its *PkgName and a *ast.CaseClause
 	// of a type switch to the variable implicitly declared by the clause.
 	Implicits map[ast.Node]Object
+	// Instances lists every instantiated generic function and every method of
+	// an instantiated generic type, with the cloned declaration that was
+	// checked for it. Insts maps an expression denoting an instantiated
+	// generic function (F, pkg.F or F[T]) to that instance.
+	Instances []*Instance
+	Insts     map[ast.Expr]*Func
 }
 
 func NewInfo() *Info {
@@ -71,6 +77,7 @@ func NewInfo() *Info {
 		Uses:       map[*ast.Ident]Object{},
 		Selections: map[*ast.SelectorExpr]*Selection{},
 		Implicits:  map[ast.Node]Object{},
+		Insts:      map[ast.Expr]*Func{},
 	}
 }
 
@@ -92,6 +99,7 @@ type declInfo struct {
 	iota  int
 	tspec *ast.TypeSpec
 	fdecl *ast.FuncDecl
+	scope *Scope // parent scope of the declaration (instances); nil means the file scope
 }
 
 type funcBody struct {
@@ -135,6 +143,7 @@ type Checker struct {
 	inits       []*Func
 
 	bodies    []*funcBody
+	bodyNext  int // bodies[:bodyNext] have been checked
 	delayed   []func()
 	localVars []*Var
 	imports   []*PkgName
@@ -184,6 +193,27 @@ func (c *Checker) errorf(pos token.Pos, format string, args ...any) {
 
 func (c *Checker) later(f func()) { c.delayed = append(c.delayed, f) }
 
+// drain checks all queued function bodies and delayed actions until nothing
+// is left; checking a body may instantiate generics, which queue more work.
+func (c *Checker) drain() {
+	for {
+		progress := false
+		for c.bodyNext < len(c.bodies) {
+			b := c.bodies[c.bodyNext]
+			c.bodyNext++
+			c.funcBody(b.sig, b.body, b.scope)
+			progress = true
+		}
+		if len(c.delayed) > 0 {
+			c.processDelayed()
+			progress = true
+		}
+		if !progress {
+			return
+		}
+	}
+}
+
 func (c *Checker) processDelayed() {
 	for i := 0; i < len(c.delayed); i++ {
 		c.delayed[i]()
@@ -205,12 +235,9 @@ func (c *Checker) checkFile(file *ast.File) {
 	c.validTypes()
 	c.processDelayed()
 
-	for i := 0; i < len(c.bodies); i++ {
-		b := c.bodies[i]
-		c.funcBody(b.sig, b.body, b.scope)
-	}
-	c.validTypes() // types declared in function bodies
-	c.processDelayed()
+	c.drain()
+	c.validTypes() // types declared in function bodies and instantiated types
+	c.drain()
 
 	for _, p := range c.imports {
 		if !p.used {
@@ -284,7 +311,14 @@ func (c *Checker) collectObjects(file *ast.File) {
 			case token.TYPE:
 				for _, s := range d.Specs {
 					spec := s.(*ast.TypeSpec)
-					obj := &TypeName{c.newObject(spec.Name)}
+					obj := &TypeName{object: c.newObject(spec.Name)}
+					if spec.TParams != nil {
+						if spec.Assign {
+							c.errorf(spec.Name.Pos(), "generic type cannot be an alias")
+						}
+						obj.tm = newTmpl(c, spec.Name.Name, spec.TParams)
+						obj.tm.spec = spec
+					}
 					c.declarePkgObj(spec.Name, obj, &declInfo{kind: typeDecl, tspec: spec})
 				}
 			}
@@ -302,6 +336,10 @@ func (c *Checker) collectObjects(file *ast.File) {
 				c.inits = append(c.inits, fn)
 			default:
 				fn := &Func{object: c.newObject(d.Name)}
+				if d.TParams != nil {
+					fn.tm = newTmpl(c, d.Name.Name, d.TParams)
+					fn.tm.fdecl = d
+				}
 				c.declarePkgObj(d.Name, fn, &declInfo{kind: funcDecl, fdecl: d})
 			}
 		}
@@ -422,6 +460,10 @@ func recvBaseName(recv *ast.FieldList) string {
 			t = x.X
 		case *ast.StarExpr:
 			t = x.X
+		case *ast.IndexExpr:
+			t = x.X
+		case *ast.IndexListExpr:
+			t = x.X
 		case *ast.Ident:
 			return x.Name
 		default:
@@ -508,6 +550,9 @@ func (c *Checker) objDecl(obj Object) {
 
 	saved := c.env
 	c.env = environment{scope: c.fileScope}
+	if d.scope != nil { // an instance of a generic declaration
+		c.env.scope = d.scope
+	}
 	switch o := obj.(type) {
 	case *Const:
 		c.constDeclare(o, d)
@@ -592,6 +637,12 @@ func (c *Checker) varDeclare(obj *Var, d *declInfo) {
 
 func (c *Checker) typeDeclare(obj *TypeName, d *declInfo) {
 	spec := d.tspec
+	if obj.tm != nil { // generic: instantiated on demand
+		obj.typ = Typ[Invalid]
+		c.methodsDone[obj.name] = true
+		obj.tm.build()
+		return
+	}
 	if spec.Assign { // alias
 		obj.typ = nil
 		t := c.typ(spec.Type)
@@ -644,7 +695,16 @@ func (c *Checker) typeDeclare(obj *TypeName, d *declInfo) {
 
 func (c *Checker) funcDeclare(obj *Func, d *declInfo) {
 	fd := d.fdecl
-	fscope := NewScope(c.fileScope)
+	if obj.tm != nil { // generic: instantiated on demand
+		obj.typ = Typ[Invalid]
+		obj.tm.build()
+		return
+	}
+	parent := c.fileScope
+	if d.scope != nil {
+		parent = d.scope
+	}
+	fscope := NewScope(parent)
 	sig := c.collectSignature(fd.Recv, fd.Type, fscope)
 	obj.typ = sig
 

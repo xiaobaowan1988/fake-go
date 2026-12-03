@@ -106,12 +106,19 @@ type (
 	}
 
 	// TypeName is a declared type name (a defined type or an alias).
-	TypeName struct{ object }
+	TypeName struct {
+		object
+		tm *tmpl // non-nil for a generic type
+	}
 
 	// Func is a function, method or interface method.
 	Func struct {
 		object
 		PtrRecv bool // method declared with a pointer receiver
+
+		tm     *tmpl  // non-nil for a generic function (the template itself)
+		origin *tmpl  // for an instance of a generic function: its template
+		targs  []Type // for an instance: the type arguments
 	}
 
 	// PkgName is an imported package's name in a file scope.
@@ -136,6 +143,9 @@ func (f *Func) Signature() *Signature {
 	sig, _ := f.typ.(*Signature)
 	return sig
 }
+
+// TypeArgs returns the type arguments of an instance of a generic function.
+func (f *Func) TypeArgs() []Type { return f.targs }
 
 // FullName returns "T.M" for a method or "f" for a function.
 func (f *Func) FullName() string {

@@ -17,12 +17,24 @@ func (c *Checker) rawExpr(x *operand, e ast.Expr) { c.rawExprHint(x, e, nil) }
 // rawExprHint is rawExpr with the expected type, used only to resolve the
 // elided type of composite literals nested in other composite literals.
 func (c *Checker) rawExprHint(x *operand, e ast.Expr, hint Type) {
+	c.rawExprG(x, e, hint, false)
+}
+
+// rawExprG is rawExprHint; with allowGeneric the result may be a generic
+// function or type that has not been instantiated (the caller instantiates
+// it or reports the error).
+func (c *Checker) rawExprG(x *operand, e ast.Expr, hint Type, allowGeneric bool) {
 	x.mode = invalidMode
 	x.typ = Typ[Invalid]
 	x.val = nil
+	x.gen, x.targs = nil, nil
 	x.expr = e
 	c.exprInternal(x, e, hint)
 	x.expr = e
+	if x.mode == genericMode && !allowGeneric {
+		c.errorf(e.Pos(), "cannot use generic %s %s without instantiation", x.gen.kind(), ast.ExprString(e))
+		x.mode = invalidMode
+	}
 	c.record(x)
 }
 
@@ -53,7 +65,7 @@ func (c *Checker) record(x *operand) {
 	}
 	var tv TypeAndValue
 	switch x.mode {
-	case invalidMode, builtinMode:
+	case invalidMode, builtinMode, genericMode:
 		return
 	case novalue:
 		tv = TypeAndValue{Type: NewTuple(), IsVoid: true}
@@ -86,6 +98,9 @@ func (c *Checker) exprInternal(x *operand, e ast.Expr, hint Type) {
 		c.selector(x, e)
 	case *ast.IndexExpr:
 		c.indexExpr(x, e)
+	case *ast.IndexListExpr:
+		c.rawExprG(x, e.X, nil, true)
+		c.instExpr(x, e, e.X, e.Indices)
 	case *ast.SliceExpr:
 		c.sliceExpr(x, e)
 	case *ast.TypeAssertExpr:
@@ -155,6 +170,10 @@ func (c *Checker) useObject(x *operand, obj Object, at ast.Expr) {
 		}
 		x.mode = constantMode
 	case *TypeName:
+		if obj.tm != nil {
+			x.mode, x.gen = genericMode, obj.tm
+			return
+		}
 		if typ == nil {
 			c.errorf(at.Pos(), "invalid recursive type %s", obj.name)
 			return
@@ -169,6 +188,10 @@ func (c *Checker) useObject(x *operand, obj Object, at ast.Expr) {
 		}
 		x.mode = variable
 	case *Func:
+		if obj.tm != nil {
+			x.mode, x.gen = genericMode, obj.tm
+			return
+		}
 		if typ == nil {
 			return
 		}
@@ -528,7 +551,20 @@ func (c *Checker) index(e ast.Expr, max int64) int64 {
 }
 
 func (c *Checker) indexExpr(x *operand, e *ast.IndexExpr) {
-	c.exprOrType(x, e.X)
+	c.rawExprG(x, e.X, nil, true)
+	if x.mode == genericMode {
+		c.instExpr(x, e, e.X, []ast.Expr{e.Index})
+		return
+	}
+	switch x.mode {
+	case novalue:
+		c.errorf(e.X.Pos(), "%s (no value) used as value or type", ast.ExprString(e.X))
+		x.mode = invalidMode
+	case builtinMode:
+		c.errorf(e.X.Pos(), "%s (built-in) must be called", ast.ExprString(e.X))
+		x.mode = invalidMode
+	}
+	c.singleValue(x)
 	switch x.mode {
 	case invalidMode:
 		c.useIndex(e.Index)

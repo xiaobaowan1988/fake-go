@@ -19,6 +19,7 @@ const (
 	mapindex                        // operand is a map index expression (acts like a variable on lhs, commaok on rhs of an assignment)
 	value                           // operand is a computed value
 	commaok                         // like value, but operand may be used in a comma,ok expression
+	genericMode                     // operand is a generic function or type that is not instantiated yet
 )
 
 var operandModeString = [...]string{
@@ -31,6 +32,7 @@ var operandModeString = [...]string{
 	mapindex:     "map index expression",
 	value:        "value",
 	commaok:      "comma, ok expression",
+	genericMode:  "generic",
 }
 
 // An operand is the result of evaluating an expression.
@@ -40,6 +42,9 @@ type operand struct {
 	val  constant.Value
 	expr ast.Expr
 	id   BuiltinID // for builtinMode
+
+	gen   *tmpl  // for genericMode: the generic declaration
+	targs []Type // for genericMode: explicitly supplied type arguments
 }
 
 // String formats the operand for diagnostics, e.g. `x (variable of type int)`

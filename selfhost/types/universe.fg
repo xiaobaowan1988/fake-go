@@ -22,18 +22,24 @@ func init() {
 		if t.kind == Invalid || t.info&IsUntyped != 0 {
 			continue
 		}
-		def(&TypeName{object{name: t.name, typ: t}})
+		def(&TypeName{object: object{name: t.name, typ: t}})
 	}
 	// byte and rune are aliases.
-	def(&TypeName{object{name: "byte", typ: Typ[Uint8]}})
-	def(&TypeName{object{name: "rune", typ: Typ[Int32]}})
+	def(&TypeName{object: object{name: "byte", typ: Typ[Uint8]}})
+	def(&TypeName{object: object{name: "rune", typ: Typ[Int32]}})
 
 	// any is an alias for the empty interface.
 	universeAny = NewInterface(nil, nil)
-	def(&TypeName{object{name: "any", typ: universeAny}})
+	def(&TypeName{object: object{name: "any", typ: universeAny}})
+
+	// comparable is the constraint satisfied by all comparable types.
+	cmpObj := &TypeName{object: object{name: "comparable"}}
+	cmpNamed := &Named{obj: cmpObj, underlying: &Interface{isComparable: true}}
+	cmpObj.typ = cmpNamed
+	def(cmpObj)
 
 	// type error interface{ Error() string }
-	errObj := &TypeName{object{name: "error"}}
+	errObj := &TypeName{object: object{name: "error"}}
 	universeError = &Named{obj: errObj}
 	errObj.typ = universeError
 	errSig := &Signature{params: NewTuple(), results: NewTuple(&Var{object: object{typ: Typ[String]}})}

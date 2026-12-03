@@ -2,7 +2,8 @@
 //
 // It follows the structure of go/types: a Type hierarchy, Objects living in
 // Scopes, and a Checker that annotates the syntax tree through an Info. It
-// supports everything the parser accepts except generics.
+// supports everything the parser accepts, including generics (implemented by
+// instantiating generic declarations per type-argument list; see generic.go).
 package types
 
 import (
@@ -213,6 +214,8 @@ type Interface struct {
 
 	all      []*Func // complete, sorted method set
 	complete bool
+
+	isComparable bool // the predeclared constraint "comparable"
 }
 
 func NewInterface(methods []*Func, embeddeds []Type) *Interface {
@@ -247,13 +250,15 @@ func (t *Interface) allMethods() []*Func {
 	}
 	complete := true
 	for _, e := range t.embeddeds {
-		if it, ok := e.Underlying().(*Interface); ok {
-			for _, m := range it.allMethods() {
+		switch u := e.Underlying().(type) {
+		case *Interface:
+			for _, m := range u.allMethods() {
 				add(m)
 			}
-		} else {
-			complete = false // embedded type not resolved yet (or invalid)
+		case nil:
+			complete = false // embedded type not resolved yet
 		}
+		// Unions and plain types (type-set elements) have no methods.
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].name < all[j].name })
 	if complete {
@@ -267,7 +272,16 @@ type Named struct {
 	obj        *TypeName
 	underlying Type // possibly another *Named; nil while being resolved
 	methods    []*Func
+
+	// For an instance of a generic type: the generic declaration and the
+	// type arguments. Placeholders (type arguments that mention type
+	// parameters) exist only while a generic signature is analysed.
+	origin *tmpl
+	targs  []Type
 }
+
+// TypeArgs returns the type arguments of an instantiated generic type.
+func (n *Named) TypeArgs() []Type { return n.targs }
 
 func (n *Named) Obj() *TypeName     { return n.obj }
 func (n *Named) NumMethods() int    { return len(n.methods) }
@@ -369,6 +383,9 @@ func (t *Signature) sigString() string {
 }
 
 func (t *Interface) String() string {
+	if t.isComparable {
+		return "comparable"
+	}
 	ms := t.allMethods()
 	if len(ms) == 0 && len(t.embeddeds) == 0 {
 		return "any"
@@ -383,6 +400,15 @@ func (t *Interface) String() string {
 		if sig, ok := m.typ.(*Signature); ok {
 			b.WriteString(sig.sigString())
 		}
+	}
+	for _, e := range t.embeddeds {
+		if _, ok := e.(*Named); ok {
+			continue
+		}
+		if b.Len() > len("interface{") {
+			b.WriteString("; ")
+		}
+		b.WriteString(e.String())
 	}
 	b.WriteString("}")
 	return b.String()
@@ -452,7 +478,7 @@ func comparableRec(t Type, seen map[Type]bool) bool {
 	switch u := under(t).(type) {
 	case *Basic:
 		return u.kind != UntypedNil
-	case *Pointer, *Chan, *Interface:
+	case *Pointer, *Chan, *Interface, *TypeParam:
 		return true
 	case *Struct:
 		for _, f := range u.fields {

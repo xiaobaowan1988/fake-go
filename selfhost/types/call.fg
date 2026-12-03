@@ -9,7 +9,19 @@ import (
 )
 
 func (c *Checker) call(x *operand, e *ast.CallExpr) {
-	c.rawExpr(x, e.Fun) // may be a type (conversion) or a built-in
+	c.rawExprG(x, e.Fun, nil, true) // may be a type (conversion), a built-in or a generic function
+	var args []*operand
+	haveArgs := false
+	if x.mode == genericMode {
+		if !x.gen.isFunc() {
+			c.errorf(e.Fun.Pos(), "cannot use generic type %s without instantiation", ast.ExprString(e.Fun))
+			x.mode = invalidMode
+		} else {
+			args = c.evalArgs(e.Args)
+			haveArgs = true
+			c.genericCall(x, e, args)
+		}
+	}
 	c.singleValue(x)
 	if x.mode == novalue {
 		c.errorf(e.Fun.Pos(), "%s (no value) used as value", ast.ExprString(e.Fun))
@@ -17,7 +29,9 @@ func (c *Checker) call(x *operand, e *ast.CallExpr) {
 	}
 	switch x.mode {
 	case invalidMode:
-		c.useArgs(e.Args)
+		if !haveArgs {
+			c.useArgs(e.Args)
+		}
 		x.expr = e
 		return
 
@@ -60,7 +74,9 @@ func (c *Checker) call(x *operand, e *ast.CallExpr) {
 		return
 	}
 
-	args := c.evalArgs(e.Args)
+	if !haveArgs {
+		args = c.evalArgs(e.Args)
+	}
 	c.arguments(e, sig, args)
 
 	switch sig.results.Len() {

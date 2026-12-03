@@ -1,0 +1,38 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+type P struct {
+	Name string
+	Age  int
+}
+
+func main() {
+	xs := []int{3, 1, 2}
+	slices.Sort(xs)
+	fmt.Println(xs, slices.Contains(xs, 2), slices.Index(xs, 3), slices.Max(xs), slices.Min(xs))
+	ps := []P{{"b", 2}, {"a", 3}, {"c", 1}}
+	slices.SortFunc(ps, func(a, b P) int { return cmp.Compare(a.Age, b.Age) })
+	fmt.Println(ps, slices.Contains(ps, P{"a", 3}))
+	slices.SortFunc(ps, func(a, b P) int { return strings.Compare(a.Name, b.Name) })
+	fmt.Println(ps)
+	slices.Reverse(xs)
+	fmt.Println(xs, slices.Equal(xs, []int{3, 2, 1}), slices.IndexFunc(xs, func(i int) bool { return i < 3 }))
+	ys := slices.Clone(xs)
+	ys[0] = 99
+	fmt.Println(xs, ys)
+	i, ok := slices.BinarySearch([]string{"a", "c"}, "c")
+	fmt.Println(i, ok, cmp.Compare("a", "b"), cmp.Less(2.5, 1.0))
+	m := map[string]int{"a": 1}
+	m2 := maps.Clone(m)
+	m2["b"] = 2
+	maps.Copy(m, m2)
+	maps.DeleteFunc(m, func(k string, v int) bool { return v == 1 })
+	fmt.Println(m, m2, maps.Equal(m, m2))
+}

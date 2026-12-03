@@ -48,6 +48,10 @@ func New(src []byte) *Lexer {
 // Errors returns the lexical errors found so far.
 func (l *Lexer) Errors() []Error { return l.errs }
 
+// DropErrors forgets the errors found so far. The parser calls it on a copy
+// of the lexer when peeking ahead.
+func (l *Lexer) DropErrors() { l.errs = nil }
+
 // Tokenize scans all of src and returns every token up to and including EOF,
 // together with any lexical errors.
 func Tokenize(src []byte) ([]token.Token, []Error) {

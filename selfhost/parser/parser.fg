@@ -2,8 +2,8 @@
 //
 // It parses a Go-like language: package/import/const/var/type/func
 // declarations, the full statement set (if, for/range, switch, type switch,
-// select, go, defer, labels, goto) and Go's expression grammar. Generics are
-// not supported yet.
+// select, go, defer, labels, goto) and Go's expression grammar, including
+// generics (type parameter lists, instantiation, union constraints).
 //
 // The parser recovers from errors: it reports up to maxErrors of them and
 // keeps going, producing BadExpr/BadStmt nodes where the input made no sense.
@@ -85,6 +85,18 @@ func (p *Parser) finish(errs *[]Error) {
 // Token plumbing and errors
 
 func (p *Parser) next() { p.tok = p.lex.Next() }
+
+// peek returns the token n positions after the current one (n >= 1) without
+// consuming anything.
+func (p *Parser) peek(n int) token.Token {
+	cp := *p.lex
+	cp.DropErrors()
+	var t token.Token
+	for i := 0; i < n; i++ {
+		t = cp.Next()
+	}
+	return t
+}
 
 func (p *Parser) errorAt(pos token.Pos, format string, args ...any) {
 	if n := len(p.errs); n > 0 && p.errs[n-1].Pos == pos {
@@ -299,6 +311,13 @@ func (p *Parser) parseValueSpec(index int) ast.Spec {
 
 func (p *Parser) parseTypeSpec(int) ast.Spec {
 	s := &ast.TypeSpec{Name: p.parseIdent()}
+	if p.tok.Type == token.LBRACK && p.peek(1).Type == token.IDENT {
+		switch p.peek(2).Type {
+		case token.IDENT, token.COMMA, token.TILDE, token.LBRACK, token.INTERFACE,
+			token.FUNC, token.MAP, token.CHAN, token.STRUCT, token.MUL:
+			s.TParams = p.parseTypeParams()
+		}
+	}
 	if p.tok.Type == token.ASSIGN {
 		s.Assign = true
 		p.next()
@@ -317,12 +336,37 @@ func (p *Parser) parseFuncDecl() *ast.FuncDecl {
 		}
 	}
 	d.Name = p.parseIdent()
+	if p.tok.Type == token.LBRACK {
+		d.TParams = p.parseTypeParams()
+	}
 	d.Type = p.parseSignature(pos)
 	if p.tok.Type == token.LBRACE {
 		d.Body = p.parseBody()
 	}
 	p.expectSemi()
 	return d
+}
+
+// parseTypeParams parses `[T any, K comparable, V ~int | ~string]`.
+func (p *Parser) parseTypeParams() *ast.FieldList {
+	fl := &ast.FieldList{Opening: p.tok.Pos}
+	p.expect(token.LBRACK)
+	p.exprLev++
+	for p.tok.Type != token.RBRACK && p.tok.Type != token.EOF {
+		f := &ast.Field{Names: p.parseIdentList()}
+		f.Type = p.parseExpr() // constraint: a type, ~T, or a union
+		fl.List = append(fl.List, f)
+		if !p.atComma("type parameter list", token.RBRACK) {
+			break
+		}
+		p.next()
+	}
+	p.exprLev--
+	fl.Closing = p.expect(token.RBRACK)
+	if len(fl.List) == 0 {
+		p.errorAt(fl.Opening, "empty type parameter list")
+	}
+	return fl
 }
 
 // parseBody parses a function body: a block in which composite literals are
@@ -420,6 +464,27 @@ func (p *Parser) parseTypeName() ast.Expr {
 		p.next()
 		x = &ast.SelectorExpr{X: x, Sel: p.parseIdent()}
 	}
+	if p.tok.Type == token.LBRACK && p.peek(1).Type != token.RBRACK {
+		// Type arguments, Name[A, B]. In a parameter list this may also be
+		// `name [N]T`, which parseParameters sorts out.
+		lbrack := p.tok.Pos
+		p.next()
+		p.exprLev++
+		args := []ast.Expr{p.parseExpr()}
+		for p.tok.Type == token.COMMA {
+			p.next()
+			if p.tok.Type == token.RBRACK {
+				break
+			}
+			args = append(args, p.parseExpr())
+		}
+		p.exprLev--
+		rbrack := p.expect(token.RBRACK)
+		if len(args) == 1 {
+			return &ast.IndexExpr{X: x, Lbrack: lbrack, Index: args[0], Rbrack: rbrack}
+		}
+		return &ast.IndexListExpr{X: x, Lbrack: lbrack, Indices: args, Rbrack: rbrack}
+	}
 	return x
 }
 
@@ -482,21 +547,18 @@ func (p *Parser) parseInterfaceType() *ast.InterfaceType {
 	var methods []*ast.Field
 	for p.tok.Type != token.RBRACE && p.tok.Type != token.EOF {
 		start := p.tok.Pos
-		if p.tok.Type == token.IDENT {
+		if p.tok.Type == token.IDENT && p.peek(1).Type == token.LPAREN { // method
 			name := p.parseIdent()
-			if p.tok.Type == token.LPAREN { // method
-				methods = append(methods, &ast.Field{
-					Names: []*ast.Ident{name},
-					Type:  p.parseSignature(name.Pos()),
-				})
-			} else { // embedded interface
-				var t ast.Expr = name
-				if p.tok.Type == token.PERIOD {
-					p.next()
-					t = &ast.SelectorExpr{X: name, Sel: p.parseIdent()}
-				}
-				methods = append(methods, &ast.Field{Type: t})
-			}
+			methods = append(methods, &ast.Field{
+				Names: []*ast.Ident{name},
+				Type:  p.parseSignature(name.Pos()),
+			})
+		} else if p.tok.Type == token.IDENT || p.tok.Type == token.TILDE || isTypeStart(p.tok.Type) {
+			// embedded interface or type-set element: T, pkg.T, G[int], ~int | string
+			p.exprLev++
+			t := p.parseExpr()
+			p.exprLev--
+			methods = append(methods, &ast.Field{Type: t})
 		} else {
 			p.errorExpected("method or embedded interface")
 		}
@@ -537,6 +599,12 @@ func (p *Parser) parseParameters() *ast.FieldList {
 		e := entry{first: p.parseParamType()}
 		if p.tok.Type != token.COMMA && p.tok.Type != token.RPAREN {
 			e.typ = p.parseParamType() // first was a name
+			if ix, ok := e.first.(*ast.IndexExpr); ok {
+				if id, ok := ix.X.(*ast.Ident); ok { // `name [N]T`, not `Name[N]`
+					e.first = id
+					e.typ = &ast.ArrayType{Lbrack: ix.Lbrack, Len: ix.Index, Elt: e.typ}
+				}
+			}
 			named++
 		}
 		entries = append(entries, e)
@@ -615,7 +683,7 @@ func (p *Parser) parseBinaryExpr(prec1 int) ast.Expr {
 func (p *Parser) parseUnaryExpr() ast.Expr {
 	pos := p.tok.Pos
 	switch p.tok.Type {
-	case token.ADD, token.SUB, token.NOT, token.XOR, token.AND:
+	case token.ADD, token.SUB, token.NOT, token.XOR, token.AND, token.TILDE:
 		op := p.tok.Type
 		p.next()
 		return &ast.UnaryExpr{OpPos: pos, Op: op, X: p.parseUnaryExpr()}
@@ -679,9 +747,13 @@ func (p *Parser) parsePrimarySuffix(x ast.Expr) ast.Expr {
 }
 
 func isTypeName(x ast.Expr) bool {
-	switch x.(type) {
+	switch t := x.(type) {
 	case *ast.BadExpr, *ast.Ident, *ast.SelectorExpr:
 		return true
+	case *ast.IndexExpr:
+		return isTypeName(t.X)
+	case *ast.IndexListExpr:
+		return isTypeName(t.X)
 	}
 	return false
 }
@@ -694,6 +766,10 @@ func (p *Parser) isLiteralType(x ast.Expr) bool {
 	case *ast.SelectorExpr:
 		_, ok := t.X.(*ast.Ident)
 		return ok
+	case *ast.IndexExpr:
+		return p.isLiteralType(t.X)
+	case *ast.IndexListExpr:
+		return p.isLiteralType(t.X)
 	}
 	return false
 }
@@ -705,6 +781,19 @@ func (p *Parser) parseIndexOrSlice(x ast.Expr) ast.Expr {
 	ncolons := 0
 	if p.tok.Type != token.COLON {
 		idx[0] = p.parseExpr()
+		if p.tok.Type == token.COMMA { // instantiation with several type arguments
+			list := []ast.Expr{idx[0]}
+			for p.tok.Type == token.COMMA {
+				p.next()
+				if p.tok.Type == token.RBRACK {
+					break
+				}
+				list = append(list, p.parseExpr())
+			}
+			p.exprLev--
+			rbrack := p.expect(token.RBRACK)
+			return &ast.IndexListExpr{X: x, Lbrack: lbrack, Indices: list, Rbrack: rbrack}
+		}
 	}
 	for p.tok.Type == token.COLON && ncolons < 2 {
 		ncolons++

@@ -224,6 +224,7 @@ func SplitN(s, sep string, n int) []string
 func ContainsRune(s string, r rune) bool
 func ContainsAny(s, chars string) bool
 func IndexByte(s string, c byte) int
+func Compare(a, b string) int
 
 type Reader struct {
 	state any
@@ -338,6 +339,43 @@ func Since(t Time) Duration
 func (t Time) Sub(u Time) Duration
 func (t Time) UnixNano() int64
 func (t Time) Unix() int64
+`,
+	"cmp": `package cmp
+
+type Ordered interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr |
+		~float32 | ~float64 | ~string
+}
+
+func Compare[T Ordered](x, y T) int
+func Less[T Ordered](x, y T) bool
+`,
+	"slices": `package slices
+
+import "cmp"
+
+func Sort[S ~[]E, E cmp.Ordered](x S)
+func SortFunc[S ~[]E, E any](x S, cmp func(a, b E) int)
+func SortStableFunc[S ~[]E, E any](x S, cmp func(a, b E) int)
+func IsSorted[S ~[]E, E cmp.Ordered](x S) bool
+func Index[S ~[]E, E comparable](s S, v E) int
+func IndexFunc[S ~[]E, E any](s S, f func(E) bool) int
+func Contains[S ~[]E, E comparable](s S, v E) bool
+func ContainsFunc[S ~[]E, E any](s S, f func(E) bool) bool
+func Equal[S ~[]E, E comparable](s1, s2 S) bool
+func Reverse[S ~[]E, E any](s S)
+func Max[S ~[]E, E cmp.Ordered](x S) E
+func Min[S ~[]E, E cmp.Ordered](x S) E
+func Clone[S ~[]E, E any](s S) S
+func BinarySearch[S ~[]E, E cmp.Ordered](x S, target E) (int, bool)
+`,
+	"maps": `package maps
+
+func Clone[M ~map[K]V, K comparable, V any](m M) M
+func Copy[M1 ~map[K]V, M2 ~map[K]V, K comparable, V any](dst M1, src M2)
+func DeleteFunc[M ~map[K]V, K comparable, V any](m M, del func(K, V) bool)
+func Equal[M1, M2 ~map[K]V, K, V comparable](m1 M1, m2 M2) bool
 `,
 	"sync": `package sync
 

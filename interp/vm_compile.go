@@ -1365,7 +1365,13 @@ func (c *compiler) expr(e ast.Expr) {
 	case *ast.StarExpr:
 		c.expr(e.X)
 		c.emit(opDeref, 0, under(in.typeOf(e.X)).(*types.Pointer).Elem())
+	case *ast.IndexListExpr:
+		c.emit(opLoadF, 0, in.info.Insts[e])
 	case *ast.IndexExpr:
+		if fn := in.info.Insts[e]; fn != nil { // F[int]: an instantiated generic function
+			c.emit(opLoadF, 0, fn)
+			return
+		}
 		xt := in.typeOf(e.X)
 		c.expr(e.X)
 		if mt, ok := under(xt).(*types.Map); ok {

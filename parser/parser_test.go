@@ -460,3 +460,54 @@ func TestRandomTokensTerminate(t *testing.T) {
 		}
 	}
 }
+
+func TestGenericsSyntax(t *testing.T) {
+	src := `package p
+type Number interface{ ~int | ~int64 | float64 }
+type Stack[T any] struct{ items []T }
+type Pair[K comparable, V any] struct{ Key K; Val V }
+type Arr [5]int
+func (s *Stack[T]) Push(x T) {}
+func Map[T, U any](xs []T, f func(T) U) []U { return nil }
+func g(a [3]int, s Stack[int]) {
+	p := Pair[string, int]{"a", 1}
+	_ = Map[int, string](nil, nil)
+	var q Stack[Pair[int, []string]]
+	if x := (Pair[int, int]{1, 2}); x.Key > 0 {
+	}
+	_ = a[1]
+}
+`
+	f, errs := ParseFile([]byte(src))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if n := f.Decls[0].(*ast.GenDecl).Specs[0].(*ast.TypeSpec); n.TParams != nil {
+		t.Errorf("Number should not have type params")
+	}
+	st := f.Decls[1].(*ast.GenDecl).Specs[0].(*ast.TypeSpec)
+	if st.TParams == nil || st.TParams.NumFields() != 1 {
+		t.Errorf("Stack type params wrong: %s", ast.Dump(st))
+	}
+	pr := f.Decls[2].(*ast.GenDecl).Specs[0].(*ast.TypeSpec)
+	if pr.TParams == nil || pr.TParams.NumFields() != 2 {
+		t.Errorf("Pair type params wrong")
+	}
+	if arr := f.Decls[3].(*ast.GenDecl).Specs[0].(*ast.TypeSpec); arr.TParams != nil {
+		t.Errorf("Arr must be an array type, not generic")
+	}
+	if m := f.Decls[4].(*ast.FuncDecl); ast.ExprString(m.Recv.List[0].Type) != "*Stack[T]" {
+		t.Errorf("receiver = %s", ast.ExprString(m.Recv.List[0].Type))
+	}
+	mp := f.Decls[5].(*ast.FuncDecl)
+	if mp.TParams == nil || mp.TParams.NumFields() != 2 {
+		t.Errorf("Map type params wrong")
+	}
+	g := f.Decls[6].(*ast.FuncDecl)
+	if _, ok := g.Type.Params.List[0].Type.(*ast.ArrayType); !ok {
+		t.Errorf("a [3]int should be an array param: %s", ast.Dump(g.Type.Params))
+	}
+	if ast.ExprString(g.Type.Params.List[1].Type) != "Stack[int]" {
+		t.Errorf("param type = %s", ast.ExprString(g.Type.Params.List[1].Type))
+	}
+}

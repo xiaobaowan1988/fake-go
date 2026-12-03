@@ -218,6 +218,10 @@ func (in *Interp) Run() (code int) {
 			}
 		}
 	}
+	// Instances of generic functions and of the methods of generic types.
+	for _, inst := range in.info.Instances {
+		in.decls[inst.Func] = inst.Decl
+	}
 	// Initialise globals package by package (dependencies first), in source
 	// order; references force dependencies first (see cellOf).
 	for _, file := range in.files {
@@ -404,11 +408,16 @@ func (in *Interp) funcValue(fn *types.Func) Value {
 			path = fn.Pkg().Path
 		}
 		key := path + "." + fn.FullName()
-		nat, ok := natives[key]
-		if !ok {
-			in.unsupported("function " + key)
+		if tn, ok := typedNatives[key]; ok { // generic native: needs the type arguments
+			targs := fn.TypeArgs()
+			v = &Native{name: key, fn: func(in *Interp, a []Value) []Value { return tn(in, targs, a) }}
+		} else {
+			nat, ok := natives[key]
+			if !ok {
+				in.unsupported("function " + key)
+			}
+			v = &Native{name: key, fn: nat}
 		}
-		v = &Native{name: key, fn: nat}
 	}
 	in.funcVals[fn] = v
 	return v

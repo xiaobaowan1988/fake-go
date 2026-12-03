@@ -170,6 +170,15 @@ type (
 		Rbrack token.Pos
 	}
 
+	// IndexListExpr is an instantiation with several type arguments:
+	// F[int, string] or Pair[K, V].
+	IndexListExpr struct {
+		X       Expr
+		Lbrack  token.Pos
+		Indices []Expr
+		Rbrack  token.Pos
+	}
+
 	// SliceExpr is x[lo:hi] or x[lo:hi:max]; absent operands are nil.
 	SliceExpr struct {
 		X      Expr
@@ -279,6 +288,7 @@ func (x *CompositeLit) Pos() token.Pos {
 func (x *ParenExpr) Pos() token.Pos      { return x.Lparen }
 func (x *SelectorExpr) Pos() token.Pos   { return x.X.Pos() }
 func (x *IndexExpr) Pos() token.Pos      { return x.X.Pos() }
+func (x *IndexListExpr) Pos() token.Pos  { return x.X.Pos() }
 func (x *SliceExpr) Pos() token.Pos      { return x.X.Pos() }
 func (x *TypeAssertExpr) Pos() token.Pos { return x.X.Pos() }
 func (x *CallExpr) Pos() token.Pos       { return x.Fun.Pos() }
@@ -295,6 +305,7 @@ func (x *ChanType) Pos() token.Pos       { return x.Begin }
 
 func (*BadExpr) exprNode()        {}
 func (*Ident) exprNode()          {}
+func (*IndexListExpr) exprNode()  {}
 func (*BasicLit) exprNode()       {}
 func (*Ellipsis) exprNode()       {}
 func (*FuncLit) exprNode()        {}
@@ -517,9 +528,10 @@ type (
 
 	// TypeSpec is `Name Type` or, when Assign is true, the alias `Name = Type`.
 	TypeSpec struct {
-		Name   *Ident
-		Assign bool
-		Type   Expr
+		Name    *Ident
+		TParams *FieldList // type parameters of a generic type; nil if none
+		Assign  bool
+		Type    Expr
 	}
 )
 
@@ -550,10 +562,11 @@ type (
 	// FuncDecl is a function or, when Recv is non-nil, a method. Body is nil
 	// for a declaration without a body.
 	FuncDecl struct {
-		Recv *FieldList
-		Name *Ident
-		Type *FuncType
-		Body *BlockStmt
+		Recv    *FieldList
+		Name    *Ident
+		TParams *FieldList // type parameters of a generic function; nil if none
+		Type    *FuncType
+		Body    *BlockStmt
 	}
 )
 

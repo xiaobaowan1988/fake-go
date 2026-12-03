@@ -28,8 +28,8 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 ## Roadmap
 
 - [x] 1a. Lexer
-- [x] 1b. AST + recursive-descent parser (generics not yet supported)
-- [x] 2. Type checker (no generics; see types/doc notes below)
+- [x] 1b. AST + recursive-descent parser
+- [x] 2. Type checker (see notes below)
 - [x] 3. Tree-walking interpreter
 - [ ] 4. Interfaces and method sets
 - [x] 5. Goroutines, channels, select, sync, virtual-clock time.Sleep
@@ -37,6 +37,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [ ] 7. Garbage collector
 - [x] 8. Multi-file / multi-package programs (`loader`) and a larger stdlib subset
 - [x] 9. Self-hosting: the whole toolchain (lexer, parser, checker, loader, interpreter, bytecode VM) runs on itself
+- [x] 10. Generics: type parameters, constraints, inference, generic types and methods (by instantiation)
 
 ## Type checker notes
 
@@ -51,7 +52,7 @@ structural interfaces, closures, labels, `goto`, type switches, `select`,
 terminating-statement analysis ("missing return"), unused variables, imports
 and labels.
 
-Not supported yet: generics, method expressions (`T.Method`), dot imports,
+Not supported yet: method expressions (`T.Method`), dot imports,
 init-order analysis of package-level variables, `unsafe`, complex numbers.
 Untyped constants shifted by a non-constant count become `int` instead of
 taking the type of their context.
@@ -93,8 +94,31 @@ their `.out` files were produced by the real Go toolchain, so the interpreter is
 compared against Go itself (`go test ./interp`).
 
 Known gaps (by design, for later stages): arguments of deferred *built-in* calls
-are evaluated late; map iteration is insertion ordered rather than random;
-no generics.
+are evaluated late; map iteration is insertion ordered rather than random.
+
+### Generics (stage 10)
+
+Generics are implemented by *instantiation* (monomorphization) in the checker:
+a generic function or type is kept as syntax; every distinct list of type
+arguments gets a clone of the declaration (`ast.Clone*`) that is type-checked
+as an ordinary declaration with the type-parameter names bound to the type
+arguments. `Info.Instances` lists the instantiated functions and methods and
+`Info.Insts` maps `F`, `pkg.F` or `F[T]` expressions to their instance, so the
+interpreter and the bytecode VM only ever run concrete code and needed almost
+no change.
+
+Supported: type parameter lists on functions and types, constraints with
+unions, `~T`, `comparable`, `any` and method sets, generic structs/slices/
+maps/named types with methods (including recursive ones like `Tree[T]`),
+explicit and partial instantiation, argument-based inference (untyped
+constants default, `S ~[]E` core types give `E`), constraint checking, and
+`cmp`, `slices`, `maps` stubs with natives that receive the type arguments.
+
+Differences from Go: the body of a generic function is only checked when it
+is instantiated and then against the concrete type arguments (so operations the
+constraint does not allow are accepted); inference from assignment context
+and generic aliases are not supported; `maps.Keys`/`slices.Sorted` need
+range-over-func and are missing.
 
 ### Concurrency (stage 5)
 

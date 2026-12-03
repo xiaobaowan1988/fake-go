@@ -91,7 +91,12 @@ func (in *Interp) eval(e ast.Expr, env *Env) Value {
 	case *ast.SelectorExpr:
 		return in.selector(e, env)
 	case *ast.IndexExpr:
+		if fn := in.info.Insts[e]; fn != nil { // F[int]: an instantiated generic function
+			return in.funcValue(fn)
+		}
 		return in.index(e, env)
+	case *ast.IndexListExpr:
+		return in.funcValue(in.info.Insts[e])
 	case *ast.SliceExpr:
 		return in.sliceExpr(e, env)
 	case *ast.TypeAssertExpr:

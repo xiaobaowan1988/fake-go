@@ -1,0 +1,28 @@
+3 true 2
+a true
+ false
+x=>1
+x=>1 x=>1 main.Pair[string,int]
+main.Stack[int] *main.Stack[string]
+2.5 1.5 2
+true false 1
+1,3,4,5,8,
+apple,fig,pear,
+3 9 d
+[* ** ***]
+[2 4]
+2
+6 3.5 3 MyInt(3) 0
+7 b 2.5 MyInt(4)
+[a b]
+true false
+[al=>25 bob=>30 cy=>35]
+[al=>25 bob=>30 cy=>35]
+43 s 0 true true true
+7
+120 120 MyInt(24)
+12 <nil>
+parse "zz": bad
+[-1 -2]
+y
+1 4 9 

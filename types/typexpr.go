@@ -32,6 +32,34 @@ func (c *Checker) typInternal(e ast.Expr) Type {
 			c.errorf(e.Pos(), "%s is not a type", &x)
 		}
 		return Typ[Invalid]
+	case *ast.IndexExpr, *ast.IndexListExpr:
+		var x operand
+		c.rawExpr(&x, e)
+		switch x.mode {
+		case typexpr:
+			return x.typ
+		case invalidMode:
+		default:
+			c.errorf(e.Pos(), "%s is not a type", ast.ExprString(e))
+		}
+		return Typ[Invalid]
+	case *ast.UnaryExpr:
+		if e.Op == token.TILDE {
+			return &Union{terms: []*Term{{Tilde: true, Typ: c.typ(e.X)}}}
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.OR {
+			u := &Union{}
+			for _, part := range flattenUnion(e) {
+				switch pt := c.typ(part).(type) {
+				case *Union:
+					u.terms = append(u.terms, pt.terms...)
+				default:
+					u.terms = append(u.terms, &Term{Typ: pt})
+				}
+			}
+			return u
+		}
 	case *ast.ParenExpr:
 		return c.typ(e.X)
 	case *ast.StarExpr:
@@ -80,6 +108,14 @@ func (c *Checker) typInternal(e ast.Expr) Type {
 	}
 	c.errorf(e.Pos(), "%s is not a type", ast.ExprString(e))
 	return Typ[Invalid]
+}
+
+// flattenUnion lists the operands of a chain a | b | c.
+func flattenUnion(e ast.Expr) []ast.Expr {
+	if b, ok := e.(*ast.BinaryExpr); ok && b.Op == token.OR {
+		return append(flattenUnion(b.X), flattenUnion(b.Y)...)
+	}
+	return []ast.Expr{e}
 }
 
 // arrayLength evaluates a constant array length; it returns -1 on error.
@@ -147,6 +183,10 @@ func embeddedName(e ast.Expr) (string, token.Pos) {
 			e = x.X
 		case *ast.ParenExpr:
 			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
 		case *ast.SelectorExpr:
 			return x.Sel.Name, x.Sel.Pos()
 		case *ast.Ident:
@@ -165,11 +205,7 @@ func (c *Checker) interfaceType(e *ast.InterfaceType) Type {
 			t := c.typ(f.Type)
 			iface.embeddeds = append(iface.embeddeds, t)
 			pos := f.Type.Pos()
-			c.later(func() {
-				if isValid(t) && !isInterface(t) {
-					c.errorf(pos, "cannot embed non-interface type %s", t)
-				}
-			})
+			_ = pos // non-interface elements are type-set terms of a constraint
 			continue
 		}
 		name := f.Names[0]

@@ -286,6 +286,9 @@ func init() {
 	natives["strings.ContainsAny"] = func(in *Interp, a []Value) []Value {
 		return ret(strings.ContainsAny(a[0].(string), a[1].(string)))
 	}
+	natives["strings.Compare"] = func(in *Interp, a []Value) []Value {
+		return ret(int64(strings.Compare(a[0].(string), a[1].(string))))
+	}
 	natives["strings.IndexByte"] = func(in *Interp, a []Value) []Value {
 		return ret(int64(strings.IndexByte(a[0].(string), byte(a[1].(uint64)))))
 	}

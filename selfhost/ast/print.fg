@@ -106,6 +106,11 @@ func writeExpr(b *strings.Builder, e Expr) {
 		b.WriteString("[")
 		writeExpr(b, x.Index)
 		b.WriteString("]")
+	case *IndexListExpr:
+		writeExpr(b, x.X)
+		b.WriteString("[")
+		writeExprs(b, x.Indices)
+		b.WriteString("]")
 	case *SliceExpr:
 		writeExpr(b, x.X)
 		b.WriteString("[")

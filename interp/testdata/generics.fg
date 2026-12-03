@@ -1,0 +1,300 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+type Number interface {
+	~int | ~int64 | ~float64
+}
+
+type Ordered interface {
+	~int | ~int64 | ~float64 | ~string
+}
+
+type MyInt int
+
+func (m MyInt) String() string { return fmt.Sprintf("MyInt(%d)", int(m)) }
+
+// ---- generic types and methods
+
+type Stack[T any] struct{ items []T }
+
+func (s *Stack[T]) Push(x T) { s.items = append(s.items, x) }
+func (s *Stack[T]) Pop() (T, bool) {
+	var zero T
+	if len(s.items) == 0 {
+		return zero, false
+	}
+	x := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return x, true
+}
+func (s Stack[T]) Len() int { return len(s.items) }
+
+type Pair[K comparable, V any] struct {
+	Key K
+	Val V
+}
+
+func (p Pair[K, V]) String() string { return fmt.Sprintf("%v=>%v", p.Key, p.Val) }
+
+type List[T any] struct {
+	head *node[T]
+	size int
+}
+
+type node[T any] struct {
+	val  T
+	next *node[T]
+}
+
+func (l *List[T]) Prepend(v T) {
+	l.head = &node[T]{v, l.head}
+	l.size++
+}
+
+func (l *List[T]) Each(f func(T)) {
+	for n := l.head; n != nil; n = n.next {
+		f(n.val)
+	}
+}
+
+type Set[T comparable] map[T]struct{}
+
+func (s Set[T]) Add(v T)           { s[v] = struct{}{} }
+func (s Set[T]) Has(v T) bool      { _, ok := s[v]; return ok }
+func NewSet[T comparable]() Set[T] { return make(Set[T]) }
+
+type Tree[T Ordered] struct {
+	Left, Right *Tree[T]
+	Val         T
+}
+
+func (t *Tree[T]) Insert(v T) *Tree[T] {
+	if t == nil {
+		return &Tree[T]{Val: v}
+	}
+	if v < t.Val {
+		t.Left = t.Left.Insert(v)
+	} else {
+		t.Right = t.Right.Insert(v)
+	}
+	return t
+}
+
+func (t *Tree[T]) Walk(f func(T)) {
+	if t == nil {
+		return
+	}
+	t.Left.Walk(f)
+	f(t.Val)
+	t.Right.Walk(f)
+}
+
+type Opt[T any] struct {
+	v  T
+	ok bool
+}
+
+func Some[T any](v T) Opt[T] { return Opt[T]{v, true} }
+func None[T any]() Opt[T]    { return Opt[T]{} }
+func (o Opt[T]) OrElse(d T) T {
+	if o.ok {
+		return o.v
+	}
+	return d
+}
+
+// ---- generic functions
+
+func Map[T, U any](xs []T, f func(T) U) []U {
+	out := make([]U, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, f(x))
+	}
+	return out
+}
+
+func Filter[T any](xs []T, keep func(T) bool) []T {
+	var out []T
+	for _, x := range xs {
+		if keep(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func Reduce[T, A any](xs []T, init A, f func(A, T) A) A {
+	acc := init
+	for _, x := range xs {
+		acc = f(acc, x)
+	}
+	return acc
+}
+
+func Sum[T Number](xs ...T) T {
+	var s T
+	for _, x := range xs {
+		s += x
+	}
+	return s
+}
+
+func Max[T Ordered](a, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func Keys[M ~map[K]V, K comparable, V any](m M) []K {
+	r := make([]K, 0, len(m))
+	for k := range m {
+		r = append(r, k)
+	}
+	return r
+}
+
+func Contains[S ~[]E, E comparable](s S, v E) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func SortBy[T any, K Ordered](xs []T, key func(T) K) {
+	sort.Slice(xs, func(i, j int) bool { return key(xs[i]) < key(xs[j]) })
+}
+
+func Ptr[T any](v T) *T { return &v }
+
+func Zero[T any]() T {
+	var z T
+	return z
+}
+
+func Apply[T any](x T, fs ...func(T) T) T {
+	for _, f := range fs {
+		x = f(x)
+	}
+	return x
+}
+
+func Fact[T Number](n T) T {
+	if n <= 1 {
+		return 1
+	}
+	return n * Fact(n-1)
+}
+
+func TryParse[T any](s string, f func(string) (T, error)) (T, error) {
+	v, err := f(s)
+	if err != nil {
+		var z T
+		return z, fmt.Errorf("parse %q: %w", s, err)
+	}
+	return v, nil
+}
+
+type IntSlice []int
+
+func main() {
+	var s Stack[int]
+	s.Push(1)
+	s.Push(2)
+	s.Push(3)
+	v, ok := s.Pop()
+	fmt.Println(v, ok, s.Len())
+
+	ss := &Stack[string]{}
+	ss.Push("a")
+	fmt.Println(ss.Pop())
+	fmt.Println(ss.Pop())
+
+	p := Pair[string, int]{"x", 1}
+	fmt.Println(p)
+	fmt.Printf("%v %+v %T\n", p, p, p)
+	fmt.Printf("%T %T\n", s, ss)
+
+	var l List[float64]
+	l.Prepend(1.5)
+	l.Prepend(2.5)
+	l.Each(func(f float64) { fmt.Print(f, " ") })
+	fmt.Println(l.size)
+
+	set := NewSet[string]()
+	set.Add("a")
+	fmt.Println(set.Has("a"), set.Has("b"), len(set))
+
+	var root *Tree[int]
+	for _, x := range []int{5, 3, 8, 1, 4} {
+		root = root.Insert(x)
+	}
+	root.Walk(func(i int) { fmt.Print(i, ",") })
+	fmt.Println()
+	var sroot *Tree[string]
+	for _, x := range strings.Fields("pear apple fig") {
+		sroot = sroot.Insert(x)
+	}
+	sroot.Walk(func(s string) { fmt.Print(s, ",") })
+	fmt.Println()
+
+	fmt.Println(Some(3).OrElse(9), None[int]().OrElse(9), None[string]().OrElse("d"))
+
+	fmt.Println(Map([]int{1, 2, 3}, func(i int) string { return strings.Repeat("*", i) }))
+	fmt.Println(Filter([]int{1, 2, 3, 4}, func(i int) bool { return i%2 == 0 }))
+	fmt.Println(Reduce([]string{"a", "b"}, 0, func(n int, s string) int { return n + len(s) }))
+	fmt.Println(Sum(1, 2, 3), Sum(1.5, 2), Sum[float64](1, 2), Sum[MyInt](1, 2), Sum[int]())
+	fmt.Println(Max(3, 7), Max("a", "b"), Max(2.5, 1), Max(MyInt(4), 2))
+	ks := Keys(map[string]int{"b": 1, "a": 2})
+	sort.Strings(ks)
+	fmt.Println(ks)
+	fmt.Println(Contains(IntSlice{1, 2}, 2), Contains([]string{"a"}, "b"))
+
+	people := []Pair[string, int]{{"bob", 30}, {"al", 25}, {"cy", 35}}
+	SortBy(people, func(p Pair[string, int]) int { return p.Val })
+	fmt.Println(people)
+	SortBy(people, func(p Pair[string, int]) string { return p.Key })
+	fmt.Println(people)
+
+	ip := Ptr(42)
+	*ip++
+	fmt.Println(*ip, *Ptr("s"), Zero[int](), Zero[string]() == "", Zero[*int]() == nil, Zero[[]int]() == nil)
+	fmt.Println(Apply(2, func(i int) int { return i * 3 }, func(i int) int { return i + 1 }))
+	fmt.Println(Fact(5), Fact(5.0), Fact[MyInt](4))
+
+	n, err := TryParse("12", func(s string) (int, error) {
+		if s == "12" {
+			return 12, nil
+		}
+		return 0, errors.New("bad")
+	})
+	fmt.Println(n, err)
+	_, err = TryParse("zz", func(s string) (float64, error) { return 0, errors.New("bad") })
+	fmt.Println(err)
+
+	f := Map[int, int]
+	fmt.Println(f([]int{1, 2}, func(i int) int { return -i }))
+	g := Max[string]
+	fmt.Println(g("x", "y"))
+
+	// closures and goroutines in instances
+	ch := make(chan int, 3)
+	go func() {
+		defer close(ch)
+		for _, v := range Map([]int{1, 2, 3}, func(i int) int { return i * i }) {
+			ch <- v
+		}
+	}()
+	for v := range ch {
+		fmt.Print(v, " ")
+	}
+	fmt.Println()
+}
