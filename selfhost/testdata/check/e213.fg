@@ -1,0 +1,7 @@
+package main
+func main() {
+var r rune = 'a' + 1
+var s string = string(r)
+_ = s
+}
+

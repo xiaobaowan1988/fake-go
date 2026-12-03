@@ -1,0 +1,3 @@
+package main
+func f() int { panic(1) }
+func main() { f() }

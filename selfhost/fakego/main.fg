@@ -1,0 +1,23 @@
+// Command fakego (self-hosted) loads and type-checks a program, exactly like
+// `fakego check <file|dir>`: multi-file packages, local imports, the lot.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/xiaobaowan1988/fake-go/selfhost/loader"
+)
+
+func main() {
+	if len(os.Args) != 3 || os.Args[1] != "check" {
+		fmt.Fprintln(os.Stderr, "usage: fakego check <file|dir>")
+		os.Exit(2)
+	}
+	if _, errs := loader.Load(os.Args[2]); len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintln(os.Stderr, e)
+		}
+		os.Exit(1)
+	}
+}

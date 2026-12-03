@@ -1,0 +1,4 @@
+package main
+type A interface{ M() }
+type B interface{ M(); N() }
+func main() { var b B; var a A = b; _ = a }

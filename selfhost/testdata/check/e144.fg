@@ -1,0 +1,3 @@
+package main
+func f() int { L: goto L }
+func main() { f() }

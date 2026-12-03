@@ -1,0 +1,8 @@
+package main
+func main() {
+c := make(chan int)
+var s chan<- int = c
+var r <-chan int = c
+_, _ = s, r
+}
+

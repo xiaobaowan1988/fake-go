@@ -1,0 +1,88 @@
+// Code generated from types/stub_const.go; DO NOT EDIT.
+package types
+
+func init() {
+	stubSources["go/token"] = `package token
+
+type Token int
+
+const (
+	AND Token = 17
+	SHR Token = 21
+	GTR Token = 41
+	ILLEGAL Token = 0
+	INT Token = 5
+	ADD Token = 12
+	REM Token = 16
+	OR Token = 18
+	LAND Token = 34
+	LOR Token = 35
+	EQL Token = 39
+	STRING Token = 9
+	SUB Token = 13
+	LSS Token = 40
+	NOT Token = 43
+	NEQ Token = 44
+	LEQ Token = 45
+	QUO_ASSIGN Token = 26
+	FLOAT Token = 6
+	QUO Token = 15
+	XOR Token = 19
+	SHL Token = 20
+	AND_NOT Token = 22
+	GEQ Token = 46
+	CHAR Token = 8
+	MUL Token = 14
+)
+`
+	stubSources["go/constant"] = `package constant
+
+import "go/token"
+
+type Kind int
+
+const (
+	Unknown Kind = iota
+	Bool
+	String
+	Int
+	Float
+	Complex
+)
+
+type Value interface {
+	Kind() Kind
+	String() string
+	ExactString() string
+}
+
+type val struct {
+	v any
+}
+
+func (x *val) Kind() Kind
+func (x *val) String() string
+func (x *val) ExactString() string
+
+func MakeUnknown() Value
+func MakeBool(b bool) Value
+func MakeString(s string) Value
+func MakeInt64(x int64) Value
+func MakeUint64(x uint64) Value
+func MakeFloat64(x float64) Value
+func MakeFromLiteral(lit string, tok token.Token, zero uint) Value
+func BoolVal(x Value) bool
+func StringVal(x Value) string
+func Int64Val(x Value) (int64, bool)
+func Uint64Val(x Value) (uint64, bool)
+func Float32Val(x Value) (float32, bool)
+func Float64Val(x Value) (float64, bool)
+func Sign(x Value) int
+func ToInt(x Value) Value
+func ToFloat(x Value) Value
+func BinaryOp(x_ Value, op token.Token, y_ Value) Value
+func UnaryOp(op token.Token, y Value, prec uint) Value
+func Shift(x Value, op token.Token, s uint) Value
+func Compare(x_ Value, op token.Token, y_ Value) bool
+`
+}

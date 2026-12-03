@@ -1,0 +1,4 @@
+package main
+type T struct{}
+func (*T) M() {}
+func main() { var t T; t.M() }

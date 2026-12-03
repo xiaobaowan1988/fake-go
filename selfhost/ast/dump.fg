@@ -1,0 +1,15 @@
+package ast
+
+// Dump and Inspect use reflection in the Go implementation. This language has
+// none, so they are declared without a body and implemented natively by the
+// interpreter (interp/native_dump.go), walking values by their static types.
+
+// Dump returns an indented textual representation of the tree rooted at n,
+// omitting positions and zero-valued fields. It is implemented natively by
+// the interpreter (this language has no reflection).
+func Dump(n Node) string
+
+// Inspect traverses the tree rooted at n in depth-first order, calling f for
+// every node. If f returns false, the node's children are skipped. Like Dump
+// it is implemented natively, walking values by their static types.
+func Inspect(n Node, f func(Node) bool)

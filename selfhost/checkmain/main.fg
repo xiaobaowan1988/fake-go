@@ -1,0 +1,38 @@
+// Command checkmain is the fake-go type checker, written in fake-go: it
+// behaves like `fakego check <file>`.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/xiaobaowan1988/fake-go/selfhost/parser"
+	"github.com/xiaobaowan1988/fake-go/selfhost/types"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: checkmain <file>")
+		os.Exit(2)
+	}
+	path := os.Args[1]
+	src, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	f, perrs := parser.ParseFile(src)
+	for _, e := range perrs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+	}
+	if len(perrs) > 0 {
+		os.Exit(1)
+	}
+	_, terrs := types.Check("main", f, &types.Config{Importer: types.NewStubImporter()}, nil)
+	for _, e := range terrs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+	}
+	if len(terrs) > 0 {
+		os.Exit(1)
+	}
+}

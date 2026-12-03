@@ -1,0 +1,6 @@
+package main
+func main() {
+type P struct{ s []int }
+_ = P{} == P{}
+}
+

@@ -1,0 +1,4 @@
+package main
+type T struct{}
+func (T) M(a int) string { return "" }
+func main() { var t T; f := t.M; var s string = f(1); _ = s }

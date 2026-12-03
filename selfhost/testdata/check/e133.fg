@@ -1,0 +1,4 @@
+package main
+type E struct{}
+func (E) Error() string { return "" }
+func main() { var e error = E{}; _ = e }

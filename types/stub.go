@@ -62,6 +62,13 @@ func (b *Writer) Write(p []byte) (int, error)
 func (b *Writer) WriteString(s string) (int, error)
 func (b *Writer) Flush() error
 `,
+	"path/filepath": `package filepath
+
+func Join(elem ...string) string
+func Dir(path string) string
+func Base(path string) string
+func Abs(path string) (string, error)
+`,
 	"unicode": `package unicode
 
 func IsLetter(r rune) bool
@@ -136,6 +143,7 @@ func ParseFloat(s string, bitSize int) (float64, error)
 func FormatFloat(f float64, fmt byte, prec, bitSize int) string
 func ParseInt(s string, base int, bitSize int) (int64, error)
 func ParseBool(str string) (bool, error)
+func Unquote(s string) (string, error)
 func FormatBool(b bool) string
 `,
 	"math": `package math
@@ -256,6 +264,26 @@ func ReadFile(name string) ([]byte, error)
 func WriteFile(name string, data []byte, perm FileMode) error
 func Getenv(key string) string
 
+type DirEntry interface {
+	Name() string
+	IsDir() bool
+}
+
+type FileInfo interface {
+	IsDir() bool
+}
+
+type dirEnt struct {
+	name string
+	dir  bool
+}
+
+func (d *dirEnt) Name() string
+func (d *dirEnt) IsDir() bool
+
+func ReadDir(name string) ([]DirEntry, error)
+func Stat(name string) (FileInfo, error)
+
 var _ io.Reader
 `,
 	"sort": `package sort
@@ -369,3 +397,6 @@ func (im *StubImporter) Import(path string) (*Package, error) {
 	im.pkgs[path] = pkg
 	return pkg, nil
 }
+
+// StubSource returns the fake-go source of a stub package ("" if unknown).
+func StubSource(path string) string { return stubSources[path] }

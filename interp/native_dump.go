@@ -118,3 +118,50 @@ func (in *Interp) dumpEmpty(v Value, t types.Type) bool {
 	}
 	return false
 }
+
+func init() {
+	natives["github.com/xiaobaowan1988/fake-go/selfhost/ast.Inspect"] = func(in *Interp, a []Value) []Value {
+		if a[0] != nil {
+			in.inspectValue(a[0], nil, a[1])
+		}
+		return nil
+	}
+}
+
+// inspectValue is ast.Inspect: a depth-first walk over the interpreter's
+// values, guided by static types, calling f for every pointer that has a Pos
+// method (every ast.Node).
+func (in *Interp) inspectValue(v Value, t types.Type, f Value) {
+	if t == nil || types.IsInterface(t) {
+		iv, _ := v.(*Iface)
+		if iv == nil {
+			return
+		}
+		in.inspectValue(iv.V, iv.T, f)
+		return
+	}
+	switch u := under(t).(type) {
+	case *types.Pointer:
+		if v == nil {
+			return
+		}
+		if obj, _, _ := types.LookupFieldOrMethod(t, "Pos"); obj != nil {
+			if _, ok := obj.(*types.Func); ok {
+				if !in.callWith(f, nil, false, []Value{&Iface{T: t, V: v}})[0].(bool) {
+					return
+				}
+			}
+		}
+		in.inspectValue(v, u.Elem(), f)
+	case *types.Struct:
+		sv := v.(*StructVal)
+		for i := 0; i < u.NumFields(); i++ {
+			in.inspectValue(sv.Fields[i], u.Field(i).Type(), f)
+		}
+	case *types.Slice:
+		s, _ := v.(Slice)
+		for _, e := range s.elems() {
+			in.inspectValue(e, u.Elem(), f)
+		}
+	}
+}

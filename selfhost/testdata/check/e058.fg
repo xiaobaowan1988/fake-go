@@ -1,0 +1,6 @@
+package main
+func main() {
+var i int
+_ = i + 1.5
+}
+

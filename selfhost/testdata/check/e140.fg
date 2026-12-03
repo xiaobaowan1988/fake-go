@@ -1,0 +1,3 @@
+package main
+func f() int { for { break } }
+func main() { f() }

@@ -1,0 +1,7 @@
+package main
+func main() {
+type B bool
+var b B = 1 < 2
+_ = b
+}
+

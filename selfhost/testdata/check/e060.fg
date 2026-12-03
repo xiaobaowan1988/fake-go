@@ -1,0 +1,7 @@
+package main
+func main() {
+const a = 1 << 100
+var i int = a
+_ = i
+}
+

@@ -1,0 +1,7 @@
+package main
+func main() {
+type N struct{ next *N }
+var n N
+_ = n.next
+}
+

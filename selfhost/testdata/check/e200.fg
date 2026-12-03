@@ -1,0 +1,3 @@
+package main
+type A int
+func main() { var a A = 1; var i int = a; _ = i }

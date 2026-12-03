@@ -1,0 +1,4 @@
+package main
+type A struct{ x int }
+type B struct{ A; x string }
+func main() { var b B; var s string = b.x; _ = s }

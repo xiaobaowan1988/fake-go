@@ -1,0 +1,6 @@
+package main
+func main() {
+const a int8 = 100
+_ = a * 2
+}
+

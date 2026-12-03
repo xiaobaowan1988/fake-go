@@ -1,0 +1,7 @@
+package main
+func main() {
+type T struct{ a int }
+t := T{1}
+_ = t.a
+}
+

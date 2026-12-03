@@ -1,0 +1,4 @@
+package main
+func g() (int, string) { return 1, "a" }
+func f() (int, string) { return g() }
+func main() { f() }

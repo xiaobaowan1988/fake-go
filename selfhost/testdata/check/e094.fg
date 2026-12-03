@@ -1,0 +1,3 @@
+package main
+import "sync"
+func main() { var m sync.Mutex; _ = m.locked }

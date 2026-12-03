@@ -1,0 +1,8 @@
+package main
+func main() {
+const a float64 = 1
+const b = a / 2
+var f float64 = b
+_ = f
+}
+

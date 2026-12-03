@@ -1,0 +1,7 @@
+package main
+func main() {
+var s chan<- int
+var c chan int = s
+_ = c
+}
+

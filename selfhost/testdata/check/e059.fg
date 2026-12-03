@@ -1,0 +1,8 @@
+package main
+func main() {
+const a = 1 << 100
+const b = a >> 98
+var i int = b
+_ = i
+}
+

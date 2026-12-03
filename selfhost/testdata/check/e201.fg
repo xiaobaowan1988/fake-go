@@ -1,0 +1,3 @@
+package main
+type A []int
+func main() { var a A = []int{1}; var s []int = a; _ = s }

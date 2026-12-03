@@ -1,0 +1,6 @@
+package main
+func main() {
+print(1, "a")
+println(1.5, true)
+}
+

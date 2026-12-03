@@ -1,0 +1,9 @@
+package main
+func main() {
+var k string
+var v int
+for k, v = range []int{} {
+}
+_, _ = k, v
+}
+

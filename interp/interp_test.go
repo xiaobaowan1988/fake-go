@@ -255,3 +255,62 @@ func TestSelfHostedParser(t *testing.T) {
 		}
 	}
 }
+
+// TestSelfHostedChecker runs the type checker written in fake-go
+// (selfhost/types) on the test programs and a corpus of erroneous programs and
+// requires exactly the diagnostics of the Go type checker.
+func TestSelfHostedChecker(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.fg")
+	more, _ := filepath.Glob("../selfhost/testdata/check/*.fg")
+	ex, _ := filepath.Glob("../examples/*.fg")
+	files = append(append(files, more...), ex...)
+	prog, errs := loader.Load("../selfhost/checkmain")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for _, f := range files {
+		src, _ := os.ReadFile(f)
+		var want strings.Builder
+		tree, perrs := parser.ParseFile(src)
+		for _, e := range perrs {
+			fmt.Fprintf(&want, "%s:%v\n", f, e)
+		}
+		if len(perrs) == 0 {
+			_, terrs := types.Check("main", tree, &types.Config{Importer: types.NewStubImporter()}, nil)
+			for _, e := range terrs {
+				fmt.Fprintf(&want, "%s:%v\n", f, e)
+			}
+		}
+		var out, serr bytes.Buffer
+		in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+		in.Stdout, in.Stderr, in.Args = &out, &serr, []string{f}
+		code := in.Run()
+		if serr.String() != want.String() || (code != 0) != (want.Len() > 0) {
+			t.Errorf("%s: exit %d\n got: %s\nwant: %s", f, code, serr.String(), want.String())
+		}
+	}
+}
+
+// TestSelfCheck is the self-hosting milestone: the fake-go toolchain, written
+// in fake-go (selfhost/fakego), loads and type-checks its own source tree.
+func TestSelfCheck(t *testing.T) {
+	prog, errs := loader.Load("../selfhost/fakego")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var out, serr bytes.Buffer
+	in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+	in.Stdout, in.Stderr, in.Args = &out, &serr, []string{"check", "../selfhost/fakego"}
+	if code := in.Run(); code != 0 || serr.Len() > 0 {
+		t.Fatalf("exit %d: %s", code, serr.String())
+	}
+	// and it reports errors like the Go implementation
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "main.fg"), []byte("package main\nfunc main() { x := 1 }\n"), 0o644)
+	serr.Reset()
+	in = interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+	in.Stdout, in.Stderr, in.Args = &out, &serr, []string{"check", dir}
+	if code := in.Run(); code != 1 || !strings.Contains(serr.String(), "declared and not used: x") {
+		t.Fatalf("exit %d: %q", code, serr.String())
+	}
+}

@@ -1,0 +1,10 @@
+package main
+func main() {
+const (
+a = iota
+b
+)
+var _ [b + 1]int
+_ = a
+}
+

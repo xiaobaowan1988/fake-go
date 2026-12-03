@@ -1,0 +1,9 @@
+package main
+func main() {
+var b byte = 1
+var u uint8 = b
+var r rune = 1
+var i int32 = r
+_, _ = u, i
+}
+

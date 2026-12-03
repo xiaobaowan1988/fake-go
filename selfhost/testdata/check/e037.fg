@@ -1,0 +1,3 @@
+package main
+type T struct{ f int }
+func main() { m := map[string]T{}; m["a"].f = 1 }

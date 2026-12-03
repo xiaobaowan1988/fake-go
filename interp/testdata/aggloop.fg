@@ -1,0 +1,25 @@
+package main
+
+import "fmt"
+
+type P struct{ A, B int }
+
+func main() {
+	var ptrs []*P
+	src := []P{{1, 2}, {3, 4}, {5, 6}}
+	for i := range src {
+		cp := src[i]
+		cp.A *= 10
+		ptrs = append(ptrs, &cp)
+	}
+	for _, p := range ptrs {
+		fmt.Println(*p)
+	}
+	var vals []*P
+	for i := 0; i < 3; i++ {
+		var q P
+		q.B = i
+		vals = append(vals, &q)
+	}
+	fmt.Println(*vals[0], *vals[1], *vals[2])
+}

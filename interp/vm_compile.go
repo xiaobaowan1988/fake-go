@@ -860,7 +860,7 @@ func (c *compiler) storeTop(l lval) {
 	case lvBlank:
 		c.emit(opPop, 0, nil)
 	case lvSlot:
-		if isAgg(l.t) {
+		if isAgg(l.t) && !l.fresh { // a new variable gets a new object
 			c.emit(opStoreAgg, l.slot, l.t)
 		} else {
 			c.emit(opStore, l.slot, nil)

@@ -1,0 +1,8 @@
+package main
+func main() {
+_ = int(1.0)
+_ = string(rune(65))
+_ = float64(3)
+_ = []byte("a")
+}
+

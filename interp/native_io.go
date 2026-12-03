@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -217,6 +218,41 @@ func init() {
 		return ret(in.goErr(err))
 	}
 	natives["os.Getenv"] = func(in *Interp, a []Value) []Value { return ret(os.Getenv(a[0].(string))) }
+
+	natives["os.dirEnt.Name"] = func(in *Interp, a []Value) []Value { return ret(a[0].(*StructVal).Fields[0]) }
+	natives["os.dirEnt.IsDir"] = func(in *Interp, a []Value) []Value { return ret(a[0].(*StructVal).Fields[1]) }
+	natives["os.ReadDir"] = func(in *Interp, a []Value) []Value {
+		ents, err := os.ReadDir(a[0].(string))
+		if err != nil {
+			return ret(Slice{}, in.goErr(err))
+		}
+		t := in.stubPtrType("os", "dirEnt")
+		vs := make([]Value, len(ents))
+		for i, e := range ents {
+			vs[i] = &Iface{T: t, V: &StructVal{Fields: []Value{e.Name(), e.IsDir()}}}
+		}
+		return ret(mkSlice(vs), nil)
+	}
+	natives["os.Stat"] = func(in *Interp, a []Value) []Value {
+		st, err := os.Stat(a[0].(string))
+		if err != nil {
+			return ret(nil, in.goErr(err))
+		}
+		return ret(&Iface{T: in.stubPtrType("os", "dirEnt"), V: &StructVal{Fields: []Value{st.Name(), st.IsDir()}}}, nil)
+	}
+	natives["path/filepath.Join"] = func(in *Interp, a []Value) []Value {
+		var parts []string
+		for _, e := range ifaceArgs(a[0]) {
+			parts = append(parts, e.(string))
+		}
+		return ret(filepath.Join(parts...))
+	}
+	natives["path/filepath.Dir"] = func(in *Interp, a []Value) []Value { return ret(filepath.Dir(a[0].(string))) }
+	natives["path/filepath.Base"] = func(in *Interp, a []Value) []Value { return ret(filepath.Base(a[0].(string))) }
+	natives["path/filepath.Abs"] = func(in *Interp, a []Value) []Value {
+		p, err := filepath.Abs(a[0].(string))
+		return ret(p, in.goErr(err))
+	}
 
 	// ---- strings extras
 	natives["strings.TrimLeft"] = func(in *Interp, a []Value) []Value {

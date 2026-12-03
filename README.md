@@ -36,7 +36,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [x] 6. Bytecode VM (hybrid: compiled functions + tree-walker fallback)
 - [ ] 7. Garbage collector
 - [x] 8. Multi-file / multi-package programs (`loader`) and a larger stdlib subset
-- [ ] 9. Self-hosting (lexer and parser done; type checker and interpreter to go)
+- [ ] 9. Self-hosting (front end done and type-checks itself; the interpreter is not self-hosted)
 
 ## Type checker notes
 
@@ -171,3 +171,27 @@ streams, syntax trees and error messages. The only non-fake-go piece is
 (allowed by the loader, like assembly stubs in Go) and implemented natively in
 `interp/native_dump.go`, walking interpreter values by their static types.
 Getting here also fixed a real interpreter bug (`append(nilSlice)`).
+
+### Self-hosted type checker and loader
+
+`selfhost/types` is the type checker and `selfhost/loader` the package loader,
+also copied from Go; `selfhost/checkmain` checks one file and
+`selfhost/fakego check <file|dir>` is the whole `fakego check` command in
+fake-go. `TestSelfHostedChecker` requires byte-identical diagnostics with the
+Go checker on 219 programs (the checker's own error table, test programs,
+examples), and `TestSelfCheck` is the milestone: the fake-go toolchain, running
+on the fake-go interpreter, loads and type-checks **its own source tree**
+(about 8,000 lines across token, lexer, ast, parser, types, loader and main)
+in about a second.
+
+To make that possible the stub library gained `go/constant`, `go/token`
+(constants are opaque values backed by Go's `go/constant`, see
+`interp/native_const.go`), `path/filepath`, `os.ReadDir/Stat` and
+`strconv.Unquote`, and `ast.Inspect` is a native like `ast.Dump`.
+`selfhost/sync.sh` regenerates the copies from the Go sources. Self-hosting also
+found a VM bug: a fresh aggregate variable defined in a loop reused the previous
+iteration's object, so `&v` pointers aliased (`testdata/aggloop.fg`).
+
+What is not self-hosted: the interpreter and VM (`interp/`), which would need
+reflection-like type switches over Go standard library types, and the `fakego`
+command's `run`, which depends on it.

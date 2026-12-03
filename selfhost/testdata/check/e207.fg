@@ -1,0 +1,8 @@
+package main
+func main() {
+for i, r := range "héllo" {
+var _ int = i
+var _ rune = r
+}
+}
+

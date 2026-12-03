@@ -1,0 +1,9 @@
+package main
+func main() {
+var i interface{}
+switch v := i.(type) {
+case int, string:
+_ = v + 1
+}
+}
+

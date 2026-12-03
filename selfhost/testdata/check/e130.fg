@@ -1,0 +1,6 @@
+package main
+type I interface{ M() }
+type B struct{}
+func (*B) M() {}
+type T struct{ B }
+func main() { var i I = T{}; _ = i }

@@ -1,0 +1,5 @@
+package main
+func main() {
+var u uint = -1; _ = u
+}
+

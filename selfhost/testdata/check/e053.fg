@@ -1,0 +1,7 @@
+package main
+func main() {
+type T struct{}
+var a, b T
+_ = a < b
+}
+

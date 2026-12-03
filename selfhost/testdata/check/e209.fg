@@ -1,0 +1,7 @@
+package main
+func main() {
+var a any = 1
+var i interface{} = a
+_ = i
+}
+

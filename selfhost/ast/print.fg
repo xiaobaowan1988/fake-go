@@ -193,8 +193,3 @@ func writeExpr(b *strings.Builder, e Expr) {
 		b.WriteString("<unknown>")
 	}
 }
-
-// Dump returns an indented textual representation of the tree rooted at n,
-// omitting positions and zero-valued fields. It is implemented natively by
-// the interpreter (this language has no reflection).
-func Dump(n Node) string

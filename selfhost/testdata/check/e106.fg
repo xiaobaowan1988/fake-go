@@ -1,0 +1,6 @@
+package main
+func main() {
+p := &[]int{1}
+_ = p
+}
+
