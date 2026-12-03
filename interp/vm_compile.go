@@ -222,8 +222,10 @@ type compiler struct {
 	parent  *compiler
 	free    []capSrc
 	freeIdx map[*types.Var]int
-	label   string // label waiting for the next loop or switch
-	falls   []int  // pending fallthrough jumps
+	label   string           // label waiting for the next loop or switch
+	falls   []int            // pending fallthrough jumps
+	labelAt map[string]int   // code address of each label seen so far
+	gotos   map[string][]int // forward gotos waiting for their label
 	resVars []*types.Var
 }
 
@@ -416,6 +418,9 @@ func (c *compiler) compileBody(ftype *ast.FuncType, recv *ast.FieldList, body *a
 		c.emit(opBox, s, nil)
 	}
 	c.stmts(body.List)
+	if len(c.gotos) > 0 {
+		c.fail("goto target not found")
+	}
 	if c.f.hasDefer && c.f.named {
 		c.emit(opRet, -1, nil)
 	} else {
@@ -518,6 +523,14 @@ func (c *compiler) stmt(s ast.Stmt) {
 	case *ast.SelectStmt:
 		c.selectStmt(s)
 	case *ast.LabeledStmt:
+		if c.labelAt == nil {
+			c.labelAt = map[string]int{}
+		}
+		c.labelAt[s.Label.Name] = c.here()
+		for _, j := range c.gotos[s.Label.Name] {
+			c.patch(j, c.here())
+		}
+		delete(c.gotos, s.Label.Name)
 		switch s.Stmt.(type) {
 		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 			c.label = s.Label.Name
@@ -567,6 +580,17 @@ func (c *compiler) branch(s *ast.BranchStmt) {
 		c.fail("continue target not found")
 	case token.FALLTHROUGH:
 		c.falls = append(c.falls, c.emit(opJmp, 0, nil))
+	case token.GOTO:
+		// Statements leave the operand stack empty and all loop/switch state
+		// lives in local slots, so a goto is a plain jump.
+		if at, ok := c.labelAt[s.Label.Name]; ok {
+			c.emit(opJmp, at, nil)
+			return
+		}
+		if c.gotos == nil {
+			c.gotos = map[string][]int{}
+		}
+		c.gotos[s.Label.Name] = append(c.gotos[s.Label.Name], c.emit(opJmp, 0, nil))
 	default:
 		c.fail("%s", s.Tok)
 	}

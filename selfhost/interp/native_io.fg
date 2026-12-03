@@ -429,24 +429,63 @@ func init() {
 	}
 	natives["bufio.Scanner.Split"] = func(in *Interp, a []Value) []Value {
 		nat, _ := a[1].(*Native)
-		if nat == nil {
-			in.unsupported("bufio.Scanner.Split with a custom split function")
+		if nat != nil {
+			switch nat.name {
+			case "bufio.ScanLines":
+				scanner(a).sc.Split(bufio.ScanLines)
+				return nil
+			case "bufio.ScanWords":
+				scanner(a).sc.Split(bufio.ScanWords)
+				return nil
+			case "bufio.ScanRunes":
+				scanner(a).sc.Split(bufio.ScanRunes)
+				return nil
+			}
 		}
-		switch nat.name {
-		case "bufio.ScanLines":
-			scanner(a).sc.Split(bufio.ScanLines)
-		case "bufio.ScanWords":
-			scanner(a).sc.Split(bufio.ScanWords)
-		case "bufio.ScanRunes":
-			scanner(a).sc.Split(bufio.ScanRunes)
-		default:
-			in.unsupported("bufio.Scanner.Split with " + nat.name)
-		}
+		// A user-defined split function: call it from the Go scanner.
+		f := a[1]
+		scanner(a).sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			vs := make([]Value, len(data))
+			for i, b := range data {
+				vs[i] = uint64(b)
+			}
+			res := in.call(f, []Value{mkSlice(vs), atEOF})
+			var tok []byte
+			if t, ok := res[1].(Slice); ok {
+				if t.base != nil {
+					tok = []byte{} // an empty but non-nil token is a real (empty) token
+				}
+				for _, e := range t.elems() {
+					tok = append(tok, byte(e.(uint64)))
+				}
+			}
+			return int(res[0].(int64)), tok, in.vmErr(res[2])
+		})
 		return nil
 	}
-	natives["bufio.ScanLines"] = func(in *Interp, a []Value) []Value { return nil }
-	natives["bufio.ScanWords"] = func(in *Interp, a []Value) []Value { return nil }
-	natives["bufio.ScanRunes"] = func(in *Interp, a []Value) []Value { return nil }
+	// The predeclared split functions, callable from user split functions.
+	splitNative := func(f bufio.SplitFunc) nativeFn {
+		return func(in *Interp, a []Value) []Value {
+			es := a[0].(Slice).elems()
+			data := make([]byte, len(es))
+			for i, e := range es {
+				data[i] = byte(e.(uint64))
+			}
+			adv, tok, err := f(data, a[1].(bool))
+			var tv Value = Slice{}
+			if tok != nil {
+				vs := make([]Value, len(tok))
+				for i, b := range tok {
+					vs[i] = uint64(b)
+				}
+				tv = mkSlice(vs)
+			}
+			return ret(int64(adv), tv, in.goErr(err))
+		}
+	}
+	natives["bufio.ScanLines"] = splitNative(bufio.ScanLines)
+	natives["bufio.ScanWords"] = splitNative(bufio.ScanWords)
+	natives["bufio.ScanRunes"] = splitNative(bufio.ScanRunes)
 
 	natives["bufio.NewReader"] = func(in *Interp, a []Value) []Value {
 		return ret(&StructVal{Fields: []Value{bufio.NewReader(&vmReader{in, a[0]})}})

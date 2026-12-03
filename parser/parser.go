@@ -36,16 +36,19 @@ type Parser struct {
 	exprLev int
 }
 
-func newParser(src []byte) *Parser {
-	p := &Parser{lex: lexer.New(src)}
+func newParser(src []byte, lineBase int) *Parser {
+	p := &Parser{lex: lexer.NewAt(src, lineBase)}
 	p.next()
 	return p
 }
 
 // ParseFile parses a complete source file. The returned file is never nil
 // unless the input was hopeless, and may be partial when errs is non-empty.
-func ParseFile(src []byte) (f *ast.File, errs []Error) {
-	p := newParser(src)
+func ParseFile(src []byte) (f *ast.File, errs []Error) { return ParseFileAt(src, 0) }
+
+// ParseFileAt is ParseFile with line numbers starting at lineBase+1.
+func ParseFileAt(src []byte, lineBase int) (f *ast.File, errs []Error) {
+	p := newParser(src, lineBase)
 	f = &ast.File{}
 	defer p.finish(&errs)
 	p.parseFile(f)
@@ -54,7 +57,7 @@ func ParseFile(src []byte) (f *ast.File, errs []Error) {
 
 // ParseExpr parses src as a single expression (or type).
 func ParseExpr(src []byte) (x ast.Expr, errs []Error) {
-	p := newParser(src)
+	p := newParser(src, 0)
 	defer p.finish(&errs)
 	x = p.parseExpr()
 	if p.tok.Type == token.SEMICOLON && p.tok.Literal != ";" { // auto-inserted

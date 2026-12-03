@@ -161,7 +161,7 @@ variables; `for` loop variables get a fresh cell per iteration. `defer`,
 `break`/`continue` and `fallthrough` are compiled too, reusing the tree
 walker's panic, frame and scheduler machinery.
 
-It is still a *hybrid*: the compiler gives up on `goto` (and on a few corner
+It is still a *hybrid*: the compiler gives up on a few corner
 cases such as deferring a built-in other than `close`), and that function keeps
 running in the tree walker. Compiled and interpreted functions call each other
 freely, so every program works. fib(27) + a 2M-iteration loop: 1.24s -> 0.23s.
@@ -178,12 +178,13 @@ single checked package. Imports below the module path declared in the nearest
 checked first, import cycles are reported, unexported names are inaccessible);
 everything else comes from the built-in stub library. All packages share one
 `types.Info`, and `interp.NewProgram` initializes their globals and `init`
-functions in dependency order. See `examples/multi`. Limitation: positions have
-no file name, so a type error in a multi-file package reports the directory.
+functions in dependency order. See `examples/multi`. Each file of a package is
+parsed with its own line range (`parser.ParseFileAt`), so positions in the
+merged package identify the file and errors are reported as `file:line:col`.
 
 The stub library (declared in `types/stub.go`, implemented by natives in
 `interp/native*.go`) now covers `fmt` (including `Fprint*`), `errors`, `io`,
-`bufio` (Scanner with lines/words/runes, Reader.ReadString, Writer), `os`
+`bufio` (Scanner with lines/words/runes or a custom split function, Reader.ReadString, Writer), `os`
 (Stdin/Stdout/Stderr, ReadFile, WriteFile, Getenv, Exit), `strings`
 (+ Reader, Builder), `strconv`, `math`, `sort` (including `sort.Sort` over any
 `sort.Interface`), `sync`, `time` (Now/Since/Sub on the virtual clock),

@@ -1,0 +1,42 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"strings"
+)
+
+func commaSplit(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	for i, b := range data {
+		if b == ',' {
+			return i + 1, data[:i], nil
+		}
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
+// wordsUpper wraps a predeclared split function.
+func wrapped(data []byte, atEOF bool) (int, []byte, error) {
+	return bufio.ScanWords(data, atEOF)
+}
+
+func main() {
+	sc := bufio.NewScanner(strings.NewReader("a,bb,,ccc"))
+	sc.Split(commaSplit)
+	for sc.Scan() {
+		fmt.Printf("%q\n", sc.Text())
+	}
+	sc = bufio.NewScanner(strings.NewReader("  hello big   world "))
+	sc.Split(wrapped)
+	n := 0
+	for sc.Scan() {
+		n++
+		fmt.Println(n, sc.Text())
+	}
+}

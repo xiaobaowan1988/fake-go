@@ -68,3 +68,28 @@ func TestLoadErrors(t *testing.T) {
 		}
 	}
 }
+
+// Errors in a multi-file package name the file they are in, also inside the
+// "other declaration" part of a message.
+func TestErrorsNameTheirFile(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"go.mod": "module ex.com/m\n",
+		"a.fg":   "package main\nfunc main() { helper() }\nfunc dup() {}\n",
+		"b.fg":   "package main\nfunc helper() { var x int = \"s\"; _ = x }\nfunc dup() {}\n",
+	})
+	_, errs := Load(root)
+	all := strings.Join(errs, "\n")
+	for _, want := range []string{
+		"b.fg:2:",
+		"b.fg:3:6: dup redeclared",
+		"other declaration of dup at " + filepath.Join(root, "a.fg") + ":3:6",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "a.fg:2") {
+		t.Errorf("error attributed to the wrong file:\n%s", all)
+	}
+}

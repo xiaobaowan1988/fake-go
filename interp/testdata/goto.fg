@@ -1,0 +1,93 @@
+package main
+
+import "fmt"
+
+func count() int {
+	i := 0
+loop:
+	if i < 5 {
+		i++
+		goto loop
+	}
+	return i
+}
+
+func findPair(grid [][]int, target int) (int, int) {
+	for r, row := range grid {
+		for c, v := range row {
+			if v == target {
+				fmt.Println("found at", r, c)
+				goto done
+			}
+		}
+	}
+	fmt.Println("not found")
+	return -1, -1
+done:
+	return 1, 1
+}
+
+func skip(n int) string {
+	s := ""
+	if n > 0 {
+		goto end
+	}
+	s += "neg-or-zero "
+end:
+	s += "end"
+	return s
+}
+
+func inSwitch(x int) string {
+	switch x {
+	case 1:
+		goto one
+	default:
+		return "other"
+	}
+one:
+	return "one"
+}
+
+func withDefer() (r int) {
+	defer func() { r *= 2 }()
+	n := 0
+retry:
+	n++
+	if n < 3 {
+		goto retry
+	}
+	return n
+}
+
+func main() {
+	fmt.Println(count())
+	fmt.Println(findPair([][]int{{1, 2}, {3, 4}}, 3))
+	fmt.Println(findPair([][]int{{1}}, 9))
+	fmt.Println(skip(1), "|", skip(0))
+	fmt.Println(inSwitch(1), inSwitch(2))
+	fmt.Println(withDefer())
+	f := func() int {
+		k := 0
+	again:
+		k += 2
+		if k < 7 {
+			goto again
+		}
+		return k
+	}
+	fmt.Println(f())
+	var fs []func() int
+	for i := 0; i < 3; i++ {
+		j := i * 10
+		fs = append(fs, func() int { return j })
+	}
+	i := 0
+top:
+	if i < len(fs) {
+		fmt.Print(fs[i](), " ")
+		i++
+		goto top
+	}
+	fmt.Println()
+}

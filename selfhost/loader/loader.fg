@@ -116,9 +116,9 @@ func (l *loader) checkFiles(path string, files []string) *ast.File {
 			l.errs = append(l.errs, "fakego: "+err.Error())
 			return nil
 		}
-		f, perrs := parser.ParseFile(src)
+		f, perrs := parser.ParseFileAt(src, len(parsed)*lineSpan)
 		for _, e := range perrs {
-			l.errs = append(l.errs, fmt.Sprintf("%s:%v", name, e))
+			l.errs = append(l.errs, formatErr(files, name, e.Pos, e.Msg))
 			bad = true
 		}
 		parsed = append(parsed, f)
@@ -131,16 +131,9 @@ func (l *loader) checkFiles(path string, files []string) *ast.File {
 		l.errs = append(l.errs, fmt.Sprintf("%s: %v", path, err))
 		return nil
 	}
-	label := path
-	if len(files) > 0 {
-		label = files[0]
-		if len(files) > 1 {
-			label = filepath.Dir(files[0])
-		}
-	}
 	pkg, terrs := types.Check(path, merged, &types.Config{Importer: l, AllowNoBody: path != "main"}, l.info)
 	for _, e := range terrs {
-		l.errs = append(l.errs, fmt.Sprintf("%s:%v", label, e))
+		l.errs = append(l.errs, formatErr(files, files[0], e.Pos, e.Msg))
 	}
 	if len(terrs) > 0 {
 		return nil
@@ -149,6 +142,51 @@ func (l *loader) checkFiles(path string, files []string) *ast.File {
 	l.prog.Files = append(l.prog.Files, merged)
 	l.prog.Pkgs = append(l.prog.Pkgs, pkg)
 	return merged
+}
+
+// Each file of a package is parsed with its own range of line numbers
+// (file i starts at line i*lineSpan+1), so a position in the merged package
+// says which file it is in. formatErr turns such a position back into
+// "file:line:col: message".
+const lineSpan = 1 << 20
+
+func formatErr(files []string, dflt string, pos token.Pos, msg string) string {
+	name, line := dflt, pos.Line
+	if i := pos.Line / lineSpan; i < len(files) {
+		name, line = files[i], pos.Line%lineSpan
+	}
+	return fmt.Sprintf("%s:%d:%d: %s", name, line, pos.Col, fixPositions(files, msg))
+}
+
+// fixPositions rewrites positions of the form "at L:C" inside a message.
+func fixPositions(files []string, msg string) string {
+	var b strings.Builder
+	for i := 0; i < len(msg); {
+		if strings.HasPrefix(msg[i:], "at ") {
+			j := i + 3
+			k := j
+			for k < len(msg) && msg[k] >= '0' && msg[k] <= '9' {
+				k++
+			}
+			if k > j && k < len(msg) && msg[k] == ':' {
+				m := k + 1
+				for m < len(msg) && msg[m] >= '0' && msg[m] <= '9' {
+					m++
+				}
+				if m > k+1 {
+					line, _ := strconv.Atoi(msg[j:k])
+					if n := line / lineSpan; n < len(files) && len(files) > 1 {
+						b.WriteString("at " + files[n] + ":" + strconv.Itoa(line%lineSpan) + msg[k:m])
+						i = m
+						continue
+					}
+				}
+			}
+		}
+		b.WriteByte(msg[i])
+		i++
+	}
+	return b.String()
 }
 
 // merge joins the files of a package into one. Imports are file-scoped in Go

@@ -39,8 +39,13 @@ type Lexer struct {
 }
 
 // New returns a Lexer for src.
-func New(src []byte) *Lexer {
-	l := &Lexer{src: src, line: 1, col: 1}
+func New(src []byte) *Lexer { return NewAt(src, 0) }
+
+// NewAt is New with line numbers starting at lineBase+1. The loader gives
+// each file of a package its own line range so that positions in the merged
+// package identify the file.
+func NewAt(src []byte, lineBase int) *Lexer {
+	l := &Lexer{src: src, line: lineBase + 1, col: 1}
 	l.advance()
 	return l
 }
