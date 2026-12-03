@@ -1,0 +1,25 @@
+1 2
+101
+10 11 12 
+13
+11 20
+-1 recovered: assignment to entry in nil map
+rx0210
+0
+3 2
+nil int 4 sb s sb true
+error x animal woof animal tom meows slice 2 other float64
+99 onetwothree three four dflt
+w1:1
+w1:4
+w1:9
+a 7
+b hi true
+closed {} false
+sent
+full
+8 8
+[1 50 3]
+6
+recovered: runtime error: index out of range [5] with length 0
+deferred 1

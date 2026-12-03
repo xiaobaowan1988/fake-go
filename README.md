@@ -119,12 +119,17 @@ jumps, and assignment targets with operands (`a[i]`, `p.f`, `*p`) go through a
 `loc` value. Calls, method dispatch, conversions, formatting, natives and the
 scheduler are shared with the tree walker.
 
-It is a *hybrid*: the compiler gives up on a function that uses closures,
-`defer`, `go`, `select`, channels, labels, `goto`, type switches, method values,
-`recover`, or takes the address of a non-aggregate local, and that function keeps
+Variables captured by function literals (or whose address is taken) live in
+heap cells held in their slot, and a closure receives the cells it uses as free
+variables; `for` loop variables get a fresh cell per iteration. `defer`,
+`recover`, `go`, channels, `select`, type switches, method values, labeled
+`break`/`continue` and `fallthrough` are compiled too, reusing the tree
+walker's panic, frame and scheduler machinery.
+
+It is still a *hybrid*: the compiler gives up on `goto` (and on a few corner
+cases such as deferring a built-in other than `close`), and that function keeps
 running in the tree walker. Compiled and interpreted functions call each other
-freely, so every program works and the hot, plain code gets faster
-(fib(27) + a 2M-iteration loop: 1.24s -> 0.23s). `FAKEGO_NOVM=1` turns the VM
-off, `FAKEGO_TRACEVM=1` lists the functions that fell back. All golden tests run
-in both modes (`go test ./interp`). A future step would be to compile closures
-(captured variables need boxed slots) and `defer`.
+freely, so every program works. fib(27) + a 2M-iteration loop: 1.24s -> 0.23s.
+`FAKEGO_NOVM=1` turns the VM off, `FAKEGO_TRACEVM=1` lists the functions that
+fell back. All golden tests run in both modes (`go test ./interp`), and
+`vm.fg` / `vmclosure.fg` must compile completely.

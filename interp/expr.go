@@ -241,7 +241,11 @@ func (in *Interp) addrOf(e ast.Expr, env *Env) Value {
 		}
 		return &Cell{v}
 	}
-	l := in.locate(e, env)
+	return in.locAddr(in.locate(e, env))
+}
+
+// locAddr converts a location into a pointer value.
+func (in *Interp) locAddr(l loc) Value {
 	switch {
 	case l.cell != nil:
 		if isAgg(l.t) {
@@ -256,7 +260,7 @@ func (in *Interp) addrOf(e ast.Expr, env *Env) Value {
 	case l.agg != nil:
 		return l.agg
 	}
-	panic(fmt.Sprintf("interp: cannot take the address of %s", ast.ExprString(e)))
+	panic("interp: cannot take the address of this location")
 }
 
 // ---------------------------------------------------------------------------

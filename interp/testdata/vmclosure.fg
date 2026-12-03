@@ -1,0 +1,261 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+)
+
+type Counter struct{ n int }
+
+func (c *Counter) Inc() int { c.n++; return c.n }
+func (c Counter) Get() int  { return c.n }
+
+type Animal interface{ Sound() string }
+type Dog struct{}
+type Cat struct{ name string }
+
+func (Dog) Sound() string  { return "woof" }
+func (c *Cat) Sound() string { return c.name + " meows" }
+
+func counter() (func() int, func()) {
+	n := 0
+	return func() int { n++; return n }, func() { n = 100 }
+}
+
+func adders() []func(int) int {
+	var fs []func(int) int
+	for i := 0; i < 3; i++ {
+		fs = append(fs, func(x int) int { return x + i })
+	}
+	return fs
+}
+
+func compose(fs ...func(int) int) func(int) int {
+	return func(x int) int {
+		for _, f := range fs {
+			x = f(x)
+		}
+		return x
+	}
+}
+
+func ptrs() (*int, *int) {
+	a, b := 1, 2
+	pa, pb := &a, &b
+	*pa += 10
+	b = 20
+	return pa, pb
+}
+
+func named() (r int, err error) {
+	defer func() {
+		if e := recover(); e != nil {
+			err = fmt.Errorf("recovered: %v", e)
+			r = -1
+		}
+	}()
+	var m map[string]int
+	m["x"] = 1
+	return 5, nil
+}
+
+func deferOrder() (s string) {
+	for i := 0; i < 3; i++ {
+		defer func() { s += fmt.Sprint(i) }()
+	}
+	defer func(x int) { s += fmt.Sprint("x", x) }(len(s))
+	return "r"
+}
+
+func unnamedRecover() int {
+	defer func() { recover() }()
+	panic("boom")
+}
+
+func describe(v interface{}) string {
+	switch x := v.(type) {
+	case nil:
+		return "nil"
+	case int:
+		return fmt.Sprint("int ", x+1)
+	case string, bool:
+		return fmt.Sprint("sb ", x)
+	case error:
+		return "error " + x.Error()
+	case Animal:
+		return "animal " + x.Sound()
+	case []int:
+		return fmt.Sprint("slice ", len(x))
+	default:
+		return fmt.Sprintf("other %T", x)
+	}
+}
+
+func labels() int {
+	total := 0
+outer:
+	for i := 0; i < 5; i++ {
+		for j := 0; j < 5; j++ {
+			if j == 3 {
+				continue outer
+			}
+			if i == 3 {
+				break outer
+			}
+			total += i*10 + j
+		}
+	}
+	return total
+}
+
+func fall(n int) string {
+	s := ""
+	switch n {
+	case 1:
+		s += "one"
+		fallthrough
+	case 2:
+		s += "two"
+		fallthrough
+	case 3:
+		s += "three"
+	case 4:
+		s += "four"
+	default:
+		s += "dflt"
+	}
+	return s
+}
+
+func worker(id int, in <-chan int, out chan<- string, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for v := range in {
+		out <- fmt.Sprintf("w%d:%d", id, v*v)
+	}
+}
+
+func pipeline() {
+	in := make(chan int)
+	out := make(chan string, 10)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go worker(1, in, out, &wg)
+	for i := 1; i <= 3; i++ {
+		in <- i
+	}
+	close(in)
+	wg.Wait()
+	close(out)
+	for s := range out {
+		fmt.Println(s)
+	}
+}
+
+func selecting() {
+	a, b := make(chan int, 1), make(chan string, 1)
+	done := make(chan struct{})
+	go func() {
+		a <- 7
+		b <- "hi"
+		close(done)
+	}()
+	got := 0
+	for got < 2 {
+		select {
+		case v := <-a:
+			fmt.Println("a", v)
+			got++
+		case s, ok := <-b:
+			fmt.Println("b", s, ok)
+			got++
+		}
+	}
+	<-done
+	select {
+	case v, ok := <-done:
+		fmt.Println("closed", v, ok)
+	default:
+		fmt.Println("default")
+	}
+	select {
+	case a <- 1:
+		fmt.Println("sent")
+	default:
+		fmt.Println("full")
+	}
+	select {
+	case a <- 2:
+		fmt.Println("sent")
+	default:
+		fmt.Println("full")
+	}
+}
+
+var ErrX = errors.New("x")
+
+func main() {
+	next, reset := counter()
+	fmt.Println(next(), next())
+	reset()
+	fmt.Println(next())
+	for _, f := range adders() {
+		fmt.Print(f(10), " ")
+	}
+	fmt.Println()
+	fmt.Println(compose(func(x int) int { return x * 2 }, func(x int) int { return x + 3 })(5))
+	pa, pb := ptrs()
+	fmt.Println(*pa, *pb)
+	fmt.Println(named())
+	fmt.Println(deferOrder())
+	fmt.Println(unnamedRecover())
+
+	var c Counter
+	inc := c.Inc
+	inc()
+	inc()
+	get := c.Get
+	c.Inc()
+	fmt.Println(c.n, get())
+
+	fmt.Println(describe(nil), describe(3), describe("s"), describe(true))
+	fmt.Println(describe(ErrX), describe(Dog{}), describe(&Cat{"tom"}), describe([]int{1, 2}), describe(2.5))
+	fmt.Println(labels(), fall(1), fall(3), fall(4), fall(9))
+
+	pipeline()
+	selecting()
+
+	x := 5
+	px := &x
+	func() { x++ }()
+	*px += 2
+	fmt.Println(x, *px)
+
+	arr := [3]int{1, 2, 3}
+	pe := &arr[1]
+	*pe = 50
+	fmt.Println(arr)
+
+	var mu sync.Mutex
+	cnt := 0
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mu.Lock()
+			defer mu.Unlock()
+			cnt += i
+		}()
+	}
+	wg.Wait()
+	fmt.Println(cnt)
+	println("to stderr")
+	defer fmt.Println("deferred 1")
+	defer func() {
+		r := recover()
+		fmt.Println("recovered:", r)
+	}()
+	var arr2 []int
+	_ = arr2[5]
+}

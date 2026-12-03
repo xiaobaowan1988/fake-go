@@ -20,13 +20,23 @@ import (
 type opcode uint8
 
 const (
-	opConst    opcode = iota // x: Value
-	opLoad                   // a: slot
-	opStore                  // a: slot
-	opStoreAgg               // a: slot, x: type (copy into the existing aggregate)
-	opLoadG                  // x: *types.Var (package variable)
-	opStoreG                 // x: *gstore
-	opLoadF                  // x: *types.Func
+	opConst        opcode = iota // x: Value
+	opLoad                       // a: slot
+	opStore                      // a: slot
+	opStoreAgg                   // a: slot, x: type (copy into the existing aggregate)
+	opLoadBox                    // a: slot holding a *Cell
+	opStoreBox                   // a: slot, x: type or nil (aggregate: copy into)
+	opNewBox                     // a: slot; pops the value into a fresh *Cell
+	opBox                        // a: slot; wraps the slot's current value in a *Cell
+	opRebox                      // a: slot, x: type; replaces the cell by a copy (per-iteration loop variables)
+	opLoadCell                   // a: slot; pushes the *Cell itself (the variable's address)
+	opLoadFree                   // a: index into the closure's captured cells
+	opStoreFree                  // a: index, x: type or nil
+	opLoadCellFree               // a: index
+	opLoadG                      // x: *types.Var (package variable)
+	opStoreG                     // x: *gstore
+	opAddrG                      // x: *types.Var
+	opLoadF                      // x: *types.Func
 	opPop
 	opDup
 	opJmp
@@ -60,7 +70,7 @@ const (
 	opCallStatic
 	opCallMethod
 	opCallValue
-	opRet
+	opRet    // a: number of results on the stack, -1: collect the named results
 	opMkLoc  // x: *locInfo
 	opGetLoc // pops loc, pushes value
 	opSetLoc // pops value and loc
@@ -79,6 +89,18 @@ const (
 	opMake
 	opNew
 	opPanic
+	opRecover
+	opClose
+	opSend
+	opRecv // a: 1 for comma-ok
+	opSelect
+	opMatch // x: type; pops an interface, pushes whether its dynamic type matches
+	opUnbox // x: type
+	opAddrLoc
+	opPrint     // a: argc; x: *printInfo
+	opMkClosure // x: *closureInfo
+	opMethodVal // x: *callInfo
+	opDefer     // a: argc; x: *deferInfo (also `go`)
 )
 
 type instr struct {
@@ -132,29 +154,77 @@ type makeInfo struct {
 	t types.Type
 }
 
+type capSrc struct {
+	free bool // taken from the enclosing function's captured cells (else from its slot)
+	idx  int
+}
+
+type closureInfo struct {
+	fn   *vmFunc
+	caps []capSrc
+	sig  *types.Signature
+}
+
+type deferInfo struct {
+	kind int // 0 function value, 1 static function, 2 method, 3 close(ch)
+	ci   *callInfo
+	isGo bool
+}
+
+type printInfo struct {
+	ln bool
+	ts []types.Type
+}
+
+type selInfo struct {
+	sends []bool
+	def   bool
+}
+
 type vmFunc struct {
-	name     string
-	code     []instr
-	nlocals  int
-	nparams  int // including the receiver
-	resSlots []int
-	resTypes []types.Type
+	name       string
+	code       []instr
+	nlocals    int
+	hasDefer   bool
+	named      bool // has named results
+	resSlots   []int
+	resBoxed   []bool
+	resTypes   []types.Type // of the named results
+	allResults []types.Type
 }
 
 type compileErr struct{ msg string }
 
 type loopCtx struct {
+	label    string
 	isSwitch bool
 	breaks   []int
 	conts    []int
 }
 
+type refKind int
+
+const (
+	refSlot refKind = iota
+	refBox
+	refFree
+	refGlobal
+)
+
 type compiler struct {
-	in    *Interp
-	f     *vmFunc
-	slots map[*types.Var]int
-	sig   *types.Signature
-	loops []*loopCtx
+	in      *Interp
+	f       *vmFunc
+	slots   map[*types.Var]int
+	locals  map[*types.Var]bool // every local variable of the top-level function
+	boxed   map[*types.Var]bool // locals living in cells (shared with nested compilers)
+	sig     *types.Signature
+	loops   []*loopCtx
+	parent  *compiler
+	free    []capSrc
+	freeIdx map[*types.Var]int
+	label   string // label waiting for the next loop or switch
+	falls   []int  // pending fallthrough jumps
+	resVars []*types.Var
 }
 
 func (c *compiler) fail(format string, args ...any) {
@@ -175,10 +245,10 @@ func (c *compiler) newSlot() int {
 	return c.f.nlocals - 1
 }
 
-func (c *compiler) slotFor(v *types.Var) int {
-	s := c.newSlot()
-	c.slots[v] = s
-	return s
+func (c *compiler) takeLabel() string {
+	l := c.label
+	c.label = ""
+	return l
 }
 
 // vmFor returns the compiled form of a closure, or nil if it must be
@@ -202,8 +272,71 @@ func (in *Interp) vmFor(cl *Closure) *vmFunc {
 	return f
 }
 
+// analyze finds the local variables of a function and those that must live in
+// heap cells: variables used inside a function literal but declared outside
+// it, and variables whose address is taken (aggregates are their own address).
+func (in *Interp) analyze(nodes ...ast.Node) (locals, boxed map[*types.Var]bool) {
+	locals, boxed = map[*types.Var]bool{}, map[*types.Var]bool{}
+	defs := func(n ast.Node, into map[*types.Var]bool) {
+		ast.Inspect(n, func(m ast.Node) bool {
+			switch m := m.(type) {
+			case *ast.Ident:
+				if v, ok := in.info.Defs[m].(*types.Var); ok {
+					into[v] = true
+				}
+			case *ast.CaseClause:
+				if v, ok := in.info.Implicits[m].(*types.Var); ok {
+					into[v] = true
+				}
+			}
+			return true
+		})
+	}
+	for _, n := range nodes {
+		if n != nil {
+			defs(n, locals)
+		}
+	}
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		ast.Inspect(n, func(m ast.Node) bool {
+			switch m := m.(type) {
+			case *ast.FuncLit:
+				inner := map[*types.Var]bool{}
+				defs(m, inner)
+				ast.Inspect(m.Body, func(k ast.Node) bool {
+					if id, ok := k.(*ast.Ident); ok {
+						if v, ok := in.info.Uses[id].(*types.Var); ok && locals[v] && !inner[v] {
+							boxed[v] = true
+						}
+					}
+					return true
+				})
+			case *ast.UnaryExpr:
+				if m.Op == token.AND {
+					if id, ok := unparen(m.X).(*ast.Ident); ok {
+						if v, ok := in.info.Uses[id].(*types.Var); ok && locals[v] && !isAgg(v.Type()) {
+							boxed[v] = true
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	return
+}
+
 func (in *Interp) compileFunc(cl *Closure) (f *vmFunc, cerr *compileErr) {
-	c := &compiler{in: in, f: &vmFunc{name: cl.name}, slots: map[*types.Var]int{}, sig: cl.sig}
+	var recvN ast.Node
+	if cl.recv != nil {
+		recvN = cl.recv
+	}
+	locals, boxed := in.analyze(recvN, cl.ftype, cl.body)
+	c := &compiler{in: in, f: &vmFunc{name: cl.name}, slots: map[*types.Var]int{}, sig: cl.sig,
+		locals: locals, boxed: boxed, freeIdx: map[*types.Var]int{}}
 	defer func() {
 		if r := recover(); r != nil {
 			ce, ok := r.(compileErr)
@@ -213,14 +346,32 @@ func (in *Interp) compileFunc(cl *Closure) (f *vmFunc, cerr *compileErr) {
 			f, cerr = nil, &ce
 		}
 	}()
+	var rl *ast.FieldList
+	if cl.isMethod {
+		rl = cl.recv
+	}
+	c.compileBody(cl.ftype, rl, cl.body)
+	return c.f, nil
+}
+
+// compileBody binds parameters and results, then compiles the statements.
+func (c *compiler) compileBody(ftype *ast.FuncType, recv *ast.FieldList, body *ast.BlockStmt) {
+	in := c.in
+	var boxedSlots []int
 	bind := func(n *ast.Ident) {
 		if v, ok := in.info.Defs[n].(*types.Var); ok {
 			c.slots[v] = c.f.nlocals
+			if c.boxed[v] {
+				boxedSlots = append(boxedSlots, c.f.nlocals)
+			}
 		}
 		c.f.nlocals++
 	}
-	if cl.isMethod && cl.recv != nil {
-		for _, fld := range cl.recv.List {
+	fields := func(l *ast.FieldList) {
+		if l == nil {
+			return
+		}
+		for _, fld := range l.List {
 			if len(fld.Names) == 0 {
 				c.f.nlocals++
 			}
@@ -229,28 +380,86 @@ func (in *Interp) compileFunc(cl *Closure) (f *vmFunc, cerr *compileErr) {
 			}
 		}
 	}
-	for _, fld := range cl.ftype.Params.List {
-		if len(fld.Names) == 0 {
-			c.f.nlocals++
-		}
-		for _, n := range fld.Names {
-			bind(n)
-		}
+	fields(recv)
+	fields(ftype.Params)
+	for i := 0; i < c.sig.Results().Len(); i++ {
+		c.f.allResults = append(c.f.allResults, c.sig.Results().At(i).Type())
 	}
-	c.f.nparams = c.f.nlocals
-	if cl.ftype.Results != nil {
-		for _, fld := range cl.ftype.Results.List {
+	if ftype.Results != nil {
+		for _, fld := range ftype.Results.List {
 			for _, n := range fld.Names {
 				if v, ok := in.info.Defs[n].(*types.Var); ok {
-					c.f.resSlots = append(c.f.resSlots, c.slotFor(v))
+					s := c.newSlot()
+					c.slots[v] = s
+					c.f.resSlots = append(c.f.resSlots, s)
+					c.f.resBoxed = append(c.f.resBoxed, c.boxed[v])
 					c.f.resTypes = append(c.f.resTypes, v.Type())
+					c.resVars = append(c.resVars, v)
+					if c.boxed[v] {
+						boxedSlots = append(boxedSlots, s)
+					}
 				}
 			}
 		}
 	}
-	c.stmts(cl.body.List)
-	c.emit(opRet, 0, nil)
-	return c.f, nil
+	c.f.named = len(c.f.resSlots) > 0
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.DeferStmt:
+			c.f.hasDefer = true
+		}
+		return true
+	})
+	for _, s := range boxedSlots {
+		c.emit(opBox, s, nil)
+	}
+	c.stmts(body.List)
+	if c.f.hasDefer && c.f.named {
+		c.emit(opRet, -1, nil)
+	} else {
+		c.emit(opRet, 0, nil)
+	}
+}
+
+// ref resolves how variable v is reached from the code being compiled.
+func (c *compiler) ref(v *types.Var) (refKind, int) {
+	if s, ok := c.slots[v]; ok {
+		if c.boxed[v] {
+			return refBox, s
+		}
+		return refSlot, s
+	}
+	if i, ok := c.freeIdx[v]; ok {
+		return refFree, i
+	}
+	if !c.locals[v] {
+		return refGlobal, 0
+	}
+	if c.parent == nil {
+		c.fail("unbound variable %s", v.Name())
+	}
+	pk, pi := c.parent.ref(v)
+	if pk == refSlot {
+		c.fail("captured variable %s is not boxed", v.Name())
+	}
+	idx := len(c.free)
+	c.free = append(c.free, capSrc{free: pk == refFree, idx: pi})
+	c.freeIdx[v] = idx
+	return refFree, idx
+}
+
+// defineVar allocates a slot for a variable declared by the code and stores
+// the initial value on top of the stack into it.
+func (c *compiler) defineVar(v *types.Var) {
+	s := c.newSlot()
+	c.slots[v] = s
+	if c.boxed[v] {
+		c.emit(opNewBox, s, nil)
+	} else {
+		c.emit(opStore, s, nil)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -299,64 +508,111 @@ func (c *compiler) stmt(s ast.Stmt) {
 			c.patch(jf, c.here())
 		}
 	case *ast.ForStmt:
-		if s.Init != nil {
-			c.stmt(s.Init)
-		}
-		top := c.here()
-		jf := -1
-		if s.Cond != nil {
-			c.expr(s.Cond)
-			jf = c.emit(opJmpF, 0, nil)
-		}
-		lc := &loopCtx{}
-		c.loops = append(c.loops, lc)
-		c.stmts(s.Body.List)
-		c.loops = c.loops[:len(c.loops)-1]
-		contAt := c.here()
-		if s.Post != nil {
-			c.stmt(s.Post)
-		}
-		c.emit(opJmp, top, nil)
-		end := c.here()
-		if jf >= 0 {
-			c.patch(jf, end)
-		}
-		for _, b := range lc.breaks {
-			c.patch(b, end)
-		}
-		for _, k := range lc.conts {
-			c.patch(k, contAt)
-		}
+		c.forStmt(s)
 	case *ast.RangeStmt:
 		c.rangeStmt(s)
 	case *ast.SwitchStmt:
 		c.switchStmt(s)
+	case *ast.TypeSwitchStmt:
+		c.typeSwitchStmt(s)
+	case *ast.SelectStmt:
+		c.selectStmt(s)
+	case *ast.LabeledStmt:
+		switch s.Stmt.(type) {
+		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			c.label = s.Label.Name
+		}
+		c.stmt(s.Stmt)
+		c.label = ""
 	case *ast.ReturnStmt:
 		c.returnStmt(s)
 	case *ast.BranchStmt:
-		if s.Label != nil {
-			c.fail("labeled %s", s.Tok)
-		}
-		switch s.Tok {
-		case token.BREAK:
-			if len(c.loops) == 0 {
-				c.fail("break outside loop")
-			}
-			lc := c.loops[len(c.loops)-1]
-			lc.breaks = append(lc.breaks, c.emit(opJmp, 0, nil))
-		case token.CONTINUE:
-			for i := len(c.loops) - 1; i >= 0; i-- {
-				if !c.loops[i].isSwitch {
-					c.loops[i].conts = append(c.loops[i].conts, c.emit(opJmp, 0, nil))
-					return
-				}
-			}
-			c.fail("continue outside loop")
-		default:
-			c.fail("%s", s.Tok)
-		}
+		c.branch(s)
+	case *ast.DeferStmt:
+		c.deferCall(s.Call, false)
+	case *ast.GoStmt:
+		c.deferCall(s.Call, true)
+	case *ast.SendStmt:
+		ct := under(in.typeOf(s.Chan)).(*types.Chan)
+		c.expr(s.Chan)
+		c.exprAs(s.Value, ct.Elem())
+		c.emit(opSend, 0, nil)
 	default:
 		c.fail("statement %T", s)
+	}
+}
+
+func (c *compiler) branch(s *ast.BranchStmt) {
+	switch s.Tok {
+	case token.BREAK:
+		for i := len(c.loops) - 1; i >= 0; i-- {
+			lc := c.loops[i]
+			if s.Label == nil || lc.label == s.Label.Name {
+				lc.breaks = append(lc.breaks, c.emit(opJmp, 0, nil))
+				return
+			}
+		}
+		c.fail("break target not found")
+	case token.CONTINUE:
+		for i := len(c.loops) - 1; i >= 0; i-- {
+			lc := c.loops[i]
+			if lc.isSwitch {
+				continue
+			}
+			if s.Label == nil || lc.label == s.Label.Name {
+				lc.conts = append(lc.conts, c.emit(opJmp, 0, nil))
+				return
+			}
+		}
+		c.fail("continue target not found")
+	case token.FALLTHROUGH:
+		c.falls = append(c.falls, c.emit(opJmp, 0, nil))
+	default:
+		c.fail("%s", s.Tok)
+	}
+}
+
+func (c *compiler) forStmt(s *ast.ForStmt) {
+	lc := &loopCtx{label: c.takeLabel()}
+	var loopVars []*types.Var
+	if s.Init != nil {
+		c.stmt(s.Init)
+		if as, ok := s.Init.(*ast.AssignStmt); ok && as.Tok == token.DEFINE {
+			for _, l := range as.Lhs {
+				if id, ok := l.(*ast.Ident); ok {
+					if v, ok := c.in.info.Defs[id].(*types.Var); ok && c.boxed[v] {
+						loopVars = append(loopVars, v)
+					}
+				}
+			}
+		}
+	}
+	top := c.here()
+	jf := -1
+	if s.Cond != nil {
+		c.expr(s.Cond)
+		jf = c.emit(opJmpF, 0, nil)
+	}
+	c.loops = append(c.loops, lc)
+	c.stmts(s.Body.List)
+	c.loops = c.loops[:len(c.loops)-1]
+	contAt := c.here()
+	for _, v := range loopVars { // every iteration gets its own copy of the variable
+		c.emit(opRebox, c.slots[v], v.Type())
+	}
+	if s.Post != nil {
+		c.stmt(s.Post)
+	}
+	c.emit(opJmp, top, nil)
+	end := c.here()
+	if jf >= 0 {
+		c.patch(jf, end)
+	}
+	for _, b := range lc.breaks {
+		c.patch(b, end)
+	}
+	for _, k := range lc.conts {
+		c.patch(k, contAt)
 	}
 }
 
@@ -370,7 +626,7 @@ func (c *compiler) pushes(e ast.Expr) bool {
 		if id, ok := unparen(call.Fun).(*ast.Ident); ok {
 			if b, ok := c.in.info.Uses[id].(*types.Builtin); ok {
 				switch b.ID {
-				case types.BuiltinDelete, types.BuiltinPanic:
+				case types.BuiltinDelete, types.BuiltinPanic, types.BuiltinClose, types.BuiltinPrint, types.BuiltinPrintln:
 					return false
 				}
 			}
@@ -395,7 +651,7 @@ func (c *compiler) declStmt(d *ast.GenDecl) {
 					continue
 				}
 				c.emit(opZero, 0, v.Type())
-				c.emit(opStore, c.slotFor(v), nil)
+				c.defineVar(v)
 			}
 			continue
 		}
@@ -410,7 +666,7 @@ func (c *compiler) declStmt(d *ast.GenDecl) {
 			if vars[i] == nil || vs.Names[i].Name == "_" {
 				c.emit(opPop, 0, nil)
 			} else {
-				c.emit(opStore, c.slotFor(vars[i]), nil)
+				c.defineVar(vars[i])
 			}
 		}
 	}
@@ -430,6 +686,7 @@ func (c *compiler) rhsList(exprs []ast.Expr, n int, targets []types.Type) {
 	switch x := e.(type) {
 	case *ast.CallExpr:
 		c.expr(x)
+		c.emit(opUntuple, n, nil)
 	case *ast.IndexExpr:
 		mt, ok := under(c.in.typeOf(x.X)).(*types.Map)
 		if !ok {
@@ -438,29 +695,35 @@ func (c *compiler) rhsList(exprs []ast.Expr, n int, targets []types.Type) {
 		c.expr(x.X)
 		c.exprAs(x.Index, mt.Key())
 		c.emit(opIndex2, 0, c.in.typeOf(x.X))
-		for i := 0; i < n; i++ {
-			c.checkNoConv(srcs[i], targets[i])
-		}
-		return
 	case *ast.TypeAssertExpr:
 		c.expr(x.X)
 		c.emit(opAssert, 1, &assertInfo{c.in.typeOf(x.X), c.in.typeOf(x.Type)})
-		for i := 0; i < n; i++ {
-			c.checkNoConv(srcs[i], targets[i])
+	case *ast.UnaryExpr:
+		if x.Op != token.ARROW {
+			c.fail("multi-value %s", x.Op)
 		}
-		return
+		c.expr(x.X)
+		c.emit(opRecv, 1, nil)
 	default:
 		c.fail("multi-value %T", e)
 	}
-	c.emit(opUntuple, n, nil)
+	need := false
 	for i := 0; i < n; i++ {
-		c.checkNoConv(srcs[i], targets[i])
+		need = need || targets[i] != nil && c.needsConv(srcs[i], targets[i])
 	}
-}
-
-func (c *compiler) checkNoConv(from, to types.Type) {
-	if to != nil && c.needsConv(from, to) {
-		c.fail("conversion of tuple element")
+	if !need {
+		return
+	}
+	tmp := make([]int, n)
+	for i := n - 1; i >= 0; i-- {
+		tmp[i] = c.newSlot()
+		c.emit(opStore, tmp[i], nil)
+	}
+	for i := 0; i < n; i++ {
+		c.emit(opLoad, tmp[i], nil)
+		if targets[i] != nil && c.needsConv(srcs[i], targets[i]) {
+			c.emit(opConvA, 0, &convInfo{srcs[i], targets[i]})
+		}
 	}
 }
 
@@ -492,49 +755,51 @@ func (c *compiler) exprAs(e ast.Expr, to types.Type) {
 
 // ---- assignment
 
+type lvKind int
+
+const (
+	lvBlank lvKind = iota
+	lvSlot
+	lvBox
+	lvFree
+	lvGlobal
+	lvLoc // a loc value was pushed
+)
+
 type lval struct {
-	local  bool
-	blank  bool
+	kind   lvKind
 	slot   int
 	global *types.Var
 	t      types.Type
-	expr   ast.Expr
+	fresh  bool // a new variable (defined by :=)
 }
 
 // lvalue classifies the assignment target e. For targets with operands
-// (index, field, deref) it emits code leaving a loc on the stack.
+// (index, field, deref) it emits code leaving a loc on the stack; a variable
+// defined by := gets its slot allocated here.
 func (c *compiler) lvalue(e ast.Expr, define bool) lval {
 	in := c.in
 	e = unparen(e)
 	switch e := e.(type) {
 	case *ast.Ident:
 		if e.Name == "_" {
-			return lval{blank: true}
+			return lval{kind: lvBlank}
 		}
-		var v *types.Var
 		if define {
-			v, _ = in.info.Defs[e].(*types.Var)
+			if v, ok := in.info.Defs[e].(*types.Var); ok {
+				s := c.newSlot()
+				c.slots[v] = s
+				if c.boxed[v] {
+					return lval{kind: lvBox, slot: s, t: v.Type(), fresh: true}
+				}
+				return lval{kind: lvSlot, slot: s, t: v.Type(), fresh: true}
+			}
 		}
-		fresh := v != nil
-		if v == nil {
-			v, _ = in.info.Uses[e].(*types.Var)
-		}
+		v, _ := in.info.Uses[e].(*types.Var)
 		if v == nil {
 			c.fail("assign to %s", e.Name)
 		}
-		if fresh {
-			return lval{local: true, slot: c.slotFor(v), t: v.Type()}
-		}
-		if s, ok := c.slots[v]; ok {
-			return lval{local: true, slot: s, t: v.Type()}
-		}
-		if _, ok := in.globals[v]; ok || v.Pkg() != nil && v.Pkg() != in.pkg {
-			return lval{global: v, t: v.Type()}
-		}
-		if _, ok := in.globals[v]; !ok && v.Pkg() == in.pkg {
-			return lval{global: v, t: v.Type()}
-		}
-		c.fail("unbound variable %s", e.Name)
+		return c.varLval(v)
 	case *ast.IndexExpr:
 		xt := in.typeOf(e.X)
 		c.expr(e.X)
@@ -544,7 +809,7 @@ func (c *compiler) lvalue(e ast.Expr, define bool) lval {
 			c.expr(e.Index)
 		}
 		c.emit(opMkLoc, 0, &locInfo{kind: 0, xt: xt})
-		return lval{expr: e, t: in.typeOf(e)}
+		return lval{kind: lvLoc, t: in.typeOf(e)}
 	case *ast.SelectorExpr:
 		sel, ok := in.info.Selections[e]
 		if !ok || sel.Kind != types.FieldVal {
@@ -552,36 +817,79 @@ func (c *compiler) lvalue(e ast.Expr, define bool) lval {
 			if !isVar {
 				c.fail("assign to selector")
 			}
-			return lval{global: v, t: v.Type()}
+			return lval{kind: lvGlobal, global: v, t: v.Type()}
 		}
 		c.expr(e.X)
 		c.emit(opMkLoc, 0, &locInfo{kind: 1, xt: in.typeOf(e.X), path: sel.Index})
-		return lval{expr: e, t: in.typeOf(e)}
+		return lval{kind: lvLoc, t: in.typeOf(e)}
 	case *ast.StarExpr:
 		c.expr(e.X)
 		elem := under(in.typeOf(e.X)).(*types.Pointer).Elem()
 		c.emit(opMkLoc, 0, &locInfo{kind: 2, elem: elem})
-		return lval{expr: e, t: elem}
+		return lval{kind: lvLoc, t: elem}
 	}
 	c.fail("assign to %T", e)
 	return lval{}
 }
 
-func (l lval) isLoc() bool { return !l.local && !l.blank && l.global == nil }
+func (c *compiler) varLval(v *types.Var) lval {
+	k, i := c.ref(v)
+	switch k {
+	case refSlot:
+		return lval{kind: lvSlot, slot: i, t: v.Type()}
+	case refBox:
+		return lval{kind: lvBox, slot: i, t: v.Type()}
+	case refFree:
+		return lval{kind: lvFree, slot: i, t: v.Type()}
+	}
+	return lval{kind: lvGlobal, global: v, t: v.Type()}
+}
+
+func (l lval) isLoc() bool { return l.kind == lvLoc }
+
+func aggType(l lval) any {
+	if isAgg(l.t) {
+		return l.t
+	}
+	return nil
+}
 
 // storeTop stores the value on top of the stack into a non-loc target.
 func (c *compiler) storeTop(l lval) {
-	switch {
-	case l.blank:
+	switch l.kind {
+	case lvBlank:
 		c.emit(opPop, 0, nil)
-	case l.local:
+	case lvSlot:
 		if isAgg(l.t) {
 			c.emit(opStoreAgg, l.slot, l.t)
 		} else {
 			c.emit(opStore, l.slot, nil)
 		}
+	case lvBox:
+		if l.fresh {
+			c.emit(opNewBox, l.slot, nil)
+		} else {
+			c.emit(opStoreBox, l.slot, aggType(l))
+		}
+	case lvFree:
+		c.emit(opStoreFree, l.slot, aggType(l))
 	default:
 		c.emit(opStoreG, 0, &gstore{l.global, l.t})
+	}
+}
+
+func (c *compiler) loadLval(l lval) {
+	switch l.kind {
+	case lvSlot:
+		c.emit(opLoad, l.slot, nil)
+	case lvBox:
+		c.emit(opLoadBox, l.slot, nil)
+	case lvFree:
+		c.emit(opLoadFree, l.slot, nil)
+	case lvGlobal:
+		c.emit(opLoadG, 0, l.global)
+	default:
+		c.fail("load of a blank or computed target")
 	}
 }
 
@@ -593,9 +901,6 @@ func (c *compiler) assign(s *ast.AssignStmt) {
 		n := len(s.Lhs)
 		if n == 1 && len(s.Rhs) == 1 {
 			l := c.lvalue(s.Lhs[0], define)
-			if define && !l.local && !l.blank { // redeclared variable: plain store
-				_ = l
-			}
 			c.exprAs(s.Rhs[0], l.t)
 			if l.isLoc() {
 				c.emit(opSetLoc, 0, nil)
@@ -609,8 +914,6 @@ func (c *compiler) assign(s *ast.AssignStmt) {
 		lvals := make([]lval, n)
 		locTmp := make([]int, n)
 		for i, e := range s.Lhs {
-			// A variable defined by := must not be visible to the
-			// right-hand side, but slots are per object, so no clash.
 			lvals[i] = c.lvalue(e, define)
 			if lvals[i].isLoc() {
 				locTmp[i] = c.newSlot()
@@ -619,7 +922,7 @@ func (c *compiler) assign(s *ast.AssignStmt) {
 		}
 		targets := make([]types.Type, n)
 		for i, l := range lvals {
-			if !l.blank {
+			if l.kind != lvBlank {
 				targets[i] = l.t
 			}
 		}
@@ -672,14 +975,7 @@ func (c *compiler) opAssign(x ast.Expr, op token.Type, y ast.Expr, t types.Type)
 		c.emit(opSetLoc, 0, nil)
 		return
 	}
-	switch {
-	case l.local:
-		c.emit(opLoad, l.slot, nil)
-	case l.global != nil:
-		c.emit(opLoadG, 0, l.global)
-	default:
-		c.fail("op-assign to blank")
-	}
+	c.loadLval(l)
 	operand()
 	combine()
 	c.storeTop(l)
@@ -703,16 +999,28 @@ func fastArith(op token.Type, t types.Type) opcode {
 
 func (c *compiler) returnStmt(s *ast.ReturnStmt) {
 	n := c.sig.Results().Len()
-	if len(s.Results) == 0 {
-		for _, sl := range c.f.resSlots {
-			c.emit(opLoad, sl, nil)
-		}
-		c.emit(opRet, len(c.f.resSlots), nil)
-		return
-	}
 	targets := make([]types.Type, n)
 	for i := range targets {
 		targets[i] = c.sig.Results().At(i).Type()
+	}
+	if c.f.hasDefer && c.f.named {
+		// Store into the named results (deferred calls may change them) and
+		// let the epilogue collect them.
+		if len(s.Results) > 0 {
+			c.rhsList(s.Results, n, targets)
+			for i := n - 1; i >= 0; i-- {
+				c.storeTop(c.varLval(c.resVars[i]))
+			}
+		}
+		c.emit(opRet, -1, nil)
+		return
+	}
+	if len(s.Results) == 0 {
+		for _, v := range c.resVars {
+			c.loadLval(c.varLval(v))
+		}
+		c.emit(opRet, len(c.resVars), nil)
+		return
 	}
 	c.rhsList(s.Results, n, targets)
 	c.emit(opRet, n, nil)
@@ -720,10 +1028,10 @@ func (c *compiler) returnStmt(s *ast.ReturnStmt) {
 
 func (c *compiler) rangeStmt(s *ast.RangeStmt) {
 	in := c.in
+	lc := &loopCtx{label: c.takeLabel()}
 	xt := in.typeOf(s.X)
 	switch under(xt).(type) {
-	case *types.Basic, *types.Slice, *types.Array, *types.Map:
-	case *types.Pointer:
+	case *types.Basic, *types.Slice, *types.Array, *types.Map, *types.Pointer, *types.Chan:
 	default:
 		c.fail("range over %s", typeString(xt))
 	}
@@ -738,27 +1046,22 @@ func (c *compiler) rangeStmt(s *ast.RangeStmt) {
 	// IterNext pushes key then value.
 	define := s.Tok == token.DEFINE
 	var vl, kl lval
-	var hasV, hasK bool
 	if s.Value != nil {
 		vl = c.rangeTarget(s.Value, define)
-		hasV = !vl.blank
 	}
 	if s.Key != nil {
 		kl = c.rangeTarget(s.Key, define)
-		hasK = !kl.blank
 	}
-	// value is on top
-	if hasV {
+	if s.Value != nil && vl.kind != lvBlank { // the value is on top
 		c.storeTop(vl)
 	} else {
 		c.emit(opPop, 0, nil)
 	}
-	if hasK {
+	if s.Key != nil && kl.kind != lvBlank {
 		c.storeTop(kl)
 	} else {
 		c.emit(opPop, 0, nil)
 	}
-	lc := &loopCtx{}
 	c.loops = append(c.loops, lc)
 	c.stmts(s.Body.List)
 	c.loops = c.loops[:len(c.loops)-1]
@@ -790,6 +1093,7 @@ func boolInt(b bool) int {
 
 func (c *compiler) switchStmt(s *ast.SwitchStmt) {
 	in := c.in
+	lc := &loopCtx{label: c.takeLabel(), isSwitch: true}
 	if s.Init != nil {
 		c.stmt(s.Init)
 	}
@@ -820,7 +1124,6 @@ func (c *compiler) switchStmt(s *ast.SwitchStmt) {
 		}
 	}
 	noMatch := c.emit(opJmp, 0, nil)
-	lc := &loopCtx{isSwitch: true}
 	c.loops = append(c.loops, lc)
 	var ends []int
 	for i, st := range clauses {
@@ -831,10 +1134,80 @@ func (c *compiler) switchStmt(s *ast.SwitchStmt) {
 		if i == def {
 			c.patch(noMatch, c.here())
 		}
-		for _, bs := range cc.Body {
-			if br, ok := bs.(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
-				c.fail("fallthrough")
+		for _, j := range c.falls { // fallthrough from the previous clause
+			c.patch(j, c.here())
+		}
+		c.falls = nil
+		c.stmts(cc.Body)
+		ends = append(ends, c.emit(opJmp, 0, nil))
+	}
+	c.loops = c.loops[:len(c.loops)-1]
+	end := c.here()
+	if def < 0 {
+		c.patch(noMatch, end)
+	}
+	for _, j := range ends {
+		c.patch(j, end)
+	}
+	for _, b := range lc.breaks {
+		c.patch(b, end)
+	}
+}
+
+func (c *compiler) typeSwitchStmt(s *ast.TypeSwitchStmt) {
+	in := c.in
+	lc := &loopCtx{label: c.takeLabel(), isSwitch: true}
+	if s.Init != nil {
+		c.stmt(s.Init)
+	}
+	var ta *ast.TypeAssertExpr
+	switch a := s.Assign.(type) {
+	case *ast.AssignStmt:
+		ta = a.Rhs[0].(*ast.TypeAssertExpr)
+	case *ast.ExprStmt:
+		ta = a.X.(*ast.TypeAssertExpr)
+	}
+	xt := in.typeOf(ta.X)
+	c.expr(ta.X)
+	tmp := c.newSlot()
+	c.emit(opStore, tmp, nil)
+
+	clauses := s.Body.List
+	bodyJumps := make([][]int, len(clauses))
+	def := -1
+	for i, st := range clauses {
+		cc := st.(*ast.CaseClause)
+		if cc.List == nil {
+			def = i
+			continue
+		}
+		for _, te := range cc.List {
+			c.emit(opLoad, tmp, nil)
+			if in.isNilIdent(te) {
+				c.emit(opIsNil, 1, xt)
+			} else {
+				c.emit(opMatch, 0, in.typeOf(te))
 			}
+			bodyJumps[i] = append(bodyJumps[i], c.emit(opJmpT, 0, nil))
+		}
+	}
+	noMatch := c.emit(opJmp, 0, nil)
+	c.loops = append(c.loops, lc)
+	var ends []int
+	for i, st := range clauses {
+		cc := st.(*ast.CaseClause)
+		for _, j := range bodyJumps[i] {
+			c.patch(j, c.here())
+		}
+		if i == def {
+			c.patch(noMatch, c.here())
+		}
+		if v, ok := in.info.Implicits[cc].(*types.Var); ok {
+			c.emit(opLoad, tmp, nil)
+			if len(cc.List) == 1 && !in.isNilIdent(cc.List[0]) {
+				c.emit(opUnbox, 0, in.typeOf(cc.List[0]))
+			}
+			c.defineVar(v)
 		}
 		c.stmts(cc.Body)
 		ends = append(ends, c.emit(opJmp, 0, nil))
@@ -850,8 +1223,81 @@ func (c *compiler) switchStmt(s *ast.SwitchStmt) {
 	for _, b := range lc.breaks {
 		c.patch(b, end)
 	}
-	for _, k := range lc.conts { // continue inside a switch belongs to the loop
-		c.loops[len(c.loops)-1].conts = append(c.loops[len(c.loops)-1].conts, k)
+}
+
+func (c *compiler) selectStmt(s *ast.SelectStmt) {
+	in := c.in
+	lc := &loopCtx{label: c.takeLabel(), isSwitch: true}
+	info := &selInfo{}
+	var clauses []*ast.CommClause
+	var def *ast.CommClause
+	for _, st := range s.Body.List {
+		cc := st.(*ast.CommClause)
+		if cc.Comm == nil {
+			def = cc
+			continue
+		}
+		if comm, ok := cc.Comm.(*ast.SendStmt); ok {
+			ct := under(in.typeOf(comm.Chan)).(*types.Chan)
+			c.expr(comm.Chan)
+			c.exprAs(comm.Value, ct.Elem())
+			info.sends = append(info.sends, true)
+		} else {
+			c.expr(recvExpr(cc.Comm).X)
+			info.sends = append(info.sends, false)
+		}
+		clauses = append(clauses, cc)
+	}
+	info.def = def != nil
+	c.emit(opSelect, len(clauses), info)
+	tmpOk, tmpVal, tmpIdx := c.newSlot(), c.newSlot(), c.newSlot()
+	c.emit(opStore, tmpOk, nil)
+	c.emit(opStore, tmpVal, nil)
+	c.emit(opStore, tmpIdx, nil)
+
+	c.loops = append(c.loops, lc)
+	var ends []int
+	for i, cc := range clauses {
+		c.emit(opLoad, tmpIdx, nil)
+		c.emit(opConst, 0, int64(i))
+		c.emit(opEqI, 0, nil)
+		next := c.emit(opJmpF, 0, nil)
+		if as, ok := cc.Comm.(*ast.AssignStmt); ok {
+			et := under(in.typeOf(recvExpr(as).X)).(*types.Chan).Elem()
+			define := as.Tok == token.DEFINE
+			for k, lhs := range as.Lhs {
+				l := c.lvalue(lhs, define)
+				if l.isLoc() {
+					c.fail("select assignment to %s", ast.ExprString(lhs))
+				}
+				if l.kind == lvBlank {
+					continue
+				}
+				if k == 0 {
+					c.emit(opLoad, tmpVal, nil)
+					if c.needsConv(et, l.t) {
+						c.emit(opConvA, 0, &convInfo{et, l.t})
+					}
+				} else {
+					c.emit(opLoad, tmpOk, nil)
+				}
+				c.storeTop(l)
+			}
+		}
+		c.stmts(cc.Body)
+		ends = append(ends, c.emit(opJmp, 0, nil))
+		c.patch(next, c.here())
+	}
+	if def != nil {
+		c.stmts(def.Body)
+	}
+	c.loops = c.loops[:len(c.loops)-1]
+	end := c.here()
+	for _, j := range ends {
+		c.patch(j, end)
+	}
+	for _, b := range lc.breaks {
+		c.patch(b, end)
 	}
 }
 
@@ -894,13 +1340,7 @@ func (c *compiler) expr(e ast.Expr) {
 	case *ast.Ident:
 		switch o := in.info.Uses[e].(type) {
 		case *types.Var:
-			if s, ok := c.slots[o]; ok {
-				c.emit(opLoad, s, nil)
-			} else if _, isG := in.globals[o]; isG || o.Pkg() == in.pkg || o.Pkg() != nil {
-				c.emit(opLoadG, 0, o)
-			} else {
-				c.fail("unbound %s", e.Name)
-			}
+			c.loadVar(o)
 		case *types.Func:
 			c.emit(opLoadF, 0, o)
 		case *types.Nil:
@@ -914,6 +1354,8 @@ func (c *compiler) expr(e ast.Expr) {
 		default:
 			c.fail("identifier %s", e.Name)
 		}
+	case *ast.FuncLit:
+		c.funcLit(e)
 	case *ast.SelectorExpr:
 		c.selector(e)
 	case *ast.BinaryExpr:
@@ -954,11 +1396,38 @@ func (c *compiler) expr(e ast.Expr) {
 	}
 }
 
+func (c *compiler) loadVar(v *types.Var) {
+	k, i := c.ref(v)
+	switch k {
+	case refSlot:
+		c.emit(opLoad, i, nil)
+	case refBox:
+		c.emit(opLoadBox, i, nil)
+	case refFree:
+		c.emit(opLoadFree, i, nil)
+	default:
+		c.emit(opLoadG, 0, v)
+	}
+}
+
+func (c *compiler) funcLit(e *ast.FuncLit) {
+	sub := &compiler{in: c.in, f: &vmFunc{name: "func literal"}, slots: map[*types.Var]int{},
+		locals: c.locals, boxed: c.boxed, sig: under(c.in.typeOf(e)).(*types.Signature),
+		parent: c, freeIdx: map[*types.Var]int{}}
+	sub.compileBody(e.Type, nil, e.Body)
+	c.emit(opMkClosure, 0, &closureInfo{fn: sub.f, caps: sub.free, sig: sub.sig})
+}
+
 func (c *compiler) selector(e *ast.SelectorExpr) {
 	in := c.in
 	if sel, ok := in.info.Selections[e]; ok {
 		if sel.Kind != types.FieldVal {
-			c.fail("method value")
+			xt := in.typeOf(e.X)
+			fn := sel.Obj.(*types.Func)
+			c.checkPtrRecv(fn, sel, xt)
+			c.expr(e.X)
+			c.emit(opMethodVal, 0, &callInfo{fn: fn, xt: xt, path: sel.Index})
+			return
 		}
 		c.expr(e.X)
 		c.emit(opField, 0, &fieldInfo{in.typeOf(e.X), sel.Index})
@@ -974,27 +1443,26 @@ func (c *compiler) selector(e *ast.SelectorExpr) {
 	}
 }
 
+// checkPtrRecv rejects a pointer-method call that needs the address of a
+// non-aggregate value.
+func (c *compiler) checkPtrRecv(fn *types.Func, sel *types.Selection, xt types.Type) {
+	if fn.PtrRecv && len(sel.Index) == 0 && !types.IsInterface(xt) {
+		if _, isPtr := under(xt).(*types.Pointer); !isPtr && !isAgg(xt) {
+			c.fail("pointer method on addressable non-aggregate")
+		}
+	}
+}
+
 func (c *compiler) unary(e *ast.UnaryExpr) {
 	in := c.in
 	switch e.Op {
 	case token.AND:
-		x := unparen(e.X)
-		switch x := x.(type) {
-		case *ast.CompositeLit:
-			c.compositeLit(x)
-			if !isAgg(in.typeOf(x)) {
-				c.fail("address of non-aggregate literal")
-			}
-			return
-		case *ast.Ident, *ast.SelectorExpr, *ast.IndexExpr:
-			if isAgg(in.typeOf(x)) {
-				c.expr(x) // an aggregate is its own address
-				return
-			}
-		}
-		c.fail("address-of %s", ast.ExprString(e.X))
+		c.addrOf(e.X)
+		return
 	case token.ARROW:
-		c.fail("receive")
+		c.expr(e.X)
+		c.emit(opRecv, 0, nil)
+		return
 	}
 	c.expr(e.X)
 	t := in.typeOf(e)
@@ -1008,6 +1476,50 @@ func (c *compiler) unary(e *ast.UnaryExpr) {
 		c.emit(opCompl, 0, t)
 	default:
 		c.fail("unary %s", e.Op)
+	}
+}
+
+// addrOf compiles &x.
+func (c *compiler) addrOf(x ast.Expr) {
+	in := c.in
+	x = unparen(x)
+	t := in.typeOf(x)
+	if cl, ok := x.(*ast.CompositeLit); ok {
+		if !isAgg(t) {
+			c.fail("address of non-aggregate literal")
+		}
+		c.compositeLit(cl)
+		return
+	}
+	if isAgg(t) {
+		c.expr(x) // an aggregate is its own address
+		return
+	}
+	if id, ok := x.(*ast.Ident); ok {
+		v, _ := in.info.Uses[id].(*types.Var)
+		if v == nil {
+			c.fail("address-of %s", id.Name)
+		}
+		switch k, i := c.ref(v); k {
+		case refBox:
+			c.emit(opLoadCell, i, nil)
+		case refFree:
+			c.emit(opLoadCellFree, i, nil)
+		case refGlobal:
+			c.emit(opAddrG, 0, v)
+		default:
+			c.fail("address of unboxed variable")
+		}
+		return
+	}
+	l := c.lvalue(x, false)
+	switch l.kind {
+	case lvLoc:
+		c.emit(opAddrLoc, 0, nil)
+	case lvGlobal:
+		c.emit(opAddrG, 0, l.global)
+	default:
+		c.fail("address-of %s", ast.ExprString(x))
 	}
 }
 
@@ -1184,41 +1696,67 @@ func (c *compiler) call(e *ast.CallExpr) {
 	}
 	sig := under(in.typeOf(e.Fun)).(*types.Signature)
 	nres := sig.Results().Len()
-	// Callee.
+	kind, ci := c.callee(e)
+	argc := c.args(e, sig)
+	op := opCallValue
+	switch kind {
+	case 1:
+		op = opCallStatic
+	case 2:
+		op = opCallMethod
+	}
+	at := c.emit(op, argc, ci)
+	c.f.code[at].b = int32(nres)
+}
+
+// callee pushes whatever the call needs below its arguments (the receiver of
+// a method call or the function value) and classifies the call: 0 for a
+// function value, 1 for a static function, 2 for a method.
+func (c *compiler) callee(e *ast.CallExpr) (int, *callInfo) {
+	in := c.in
+	fun := unparen(e.Fun)
 	if se, ok := fun.(*ast.SelectorExpr); ok {
 		if sel, ok := in.info.Selections[se]; ok && sel.Kind == types.MethodVal {
 			xt := in.typeOf(se.X)
 			fn := sel.Obj.(*types.Func)
-			if fn.PtrRecv && len(sel.Index) == 0 && !types.IsInterface(xt) {
-				if _, isPtr := under(xt).(*types.Pointer); !isPtr && !isAgg(xt) {
-					c.fail("pointer method on addressable non-aggregate")
-				}
-			}
+			c.checkPtrRecv(fn, sel, xt)
 			c.expr(se.X)
-			argc := c.args(e, sig)
-			at := c.emit(opCallMethod, argc, &callInfo{fn: fn, xt: xt, path: sel.Index})
-			c.f.code[at].b = int32(nres)
-			return
+			return 2, &callInfo{fn: fn, xt: xt, path: sel.Index}
 		}
 		if fn, ok := in.info.Uses[se.Sel].(*types.Func); ok && in.info.Selections[se] == nil {
-			argc := c.args(e, sig)
-			at := c.emit(opCallStatic, argc, &callInfo{fn: fn})
-			c.f.code[at].b = int32(nres)
-			return
+			return 1, &callInfo{fn: fn}
 		}
 	}
 	if id, ok := fun.(*ast.Ident); ok {
 		if fn, ok := in.info.Uses[id].(*types.Func); ok {
-			argc := c.args(e, sig)
-			at := c.emit(opCallStatic, argc, &callInfo{fn: fn})
-			c.f.code[at].b = int32(nres)
-			return
+			return 1, &callInfo{fn: fn}
 		}
 	}
 	c.expr(fun)
-	argc := c.args(e, sig)
-	at := c.emit(opCallValue, argc, nil)
-	c.f.code[at].b = int32(nres)
+	return 0, nil
+}
+
+// deferCall compiles `defer f(args)` and `go f(args)`: the function value
+// and the arguments are evaluated now, the call happens later.
+func (c *compiler) deferCall(call *ast.CallExpr, isGo bool) {
+	in := c.in
+	if tv, ok := in.info.Types[call.Fun]; ok && tv.IsType {
+		c.fail("deferred conversion")
+	}
+	if id, ok := unparen(call.Fun).(*ast.Ident); ok {
+		if b, ok := in.info.Uses[id].(*types.Builtin); ok {
+			if b.ID == types.BuiltinClose {
+				c.expr(call.Args[0])
+				c.emit(opDefer, 1, &deferInfo{kind: 3, isGo: isGo})
+				return
+			}
+			c.fail("deferred builtin")
+		}
+	}
+	sig := under(in.typeOf(call.Fun)).(*types.Signature)
+	kind, ci := c.callee(call)
+	argc := c.args(call, sig)
+	c.emit(opDefer, argc, &deferInfo{kind: kind, ci: ci, isGo: isGo})
 }
 
 // args compiles the arguments (converted, variadic ones packed) and returns
@@ -1286,9 +1824,6 @@ func (c *compiler) builtin(id types.BuiltinID, call *ast.CallExpr) {
 		c.emit(opDelete, 0, nil)
 	case types.BuiltinMake:
 		t := in.typeOf(args[0])
-		if _, ok := under(t).(*types.Chan); ok {
-			c.fail("make chan")
-		}
 		for _, a := range args[1:] {
 			c.expr(a)
 		}
@@ -1298,6 +1833,18 @@ func (c *compiler) builtin(id types.BuiltinID, call *ast.CallExpr) {
 	case types.BuiltinPanic:
 		c.exprAs(args[0], types.NewInterface(nil, nil))
 		c.emit(opPanic, 0, nil)
+	case types.BuiltinPrint, types.BuiltinPrintln:
+		pi := &printInfo{ln: id == types.BuiltinPrintln}
+		for _, a := range args {
+			c.expr(a)
+			pi.ts = append(pi.ts, in.typeOf(a))
+		}
+		c.emit(opPrint, len(args), pi)
+	case types.BuiltinRecover:
+		c.emit(opRecover, 0, nil)
+	case types.BuiltinClose:
+		c.expr(args[0])
+		c.emit(opClose, 0, nil)
 	default:
 		c.fail("builtin %s", id)
 	}

@@ -72,7 +72,8 @@ type (
 		env      *Env
 		isMethod bool
 		vm       *vmFunc
-		vmState  int8 // 0 untried, 1 compiled, 2 interpreted
+		caps     []*Cell // captured variables of a compiled function literal
+		vmState  int8    // 0 untried, 1 compiled, 2 interpreted
 	}
 	Native struct {
 		name string
@@ -430,8 +431,9 @@ func (in *Interp) callClosure(c *Closure, recv Value, hasRecv bool, args []Value
 	defer func() { in.depth-- }()
 
 	if f := in.vmFor(c); f != nil {
+		dp := in.deferParent
 		in.deferParent = nil
-		return in.runVM(f, recv, hasRecv, args)
+		return in.runVM(f, c, recv, hasRecv, args, dp)
 	}
 	fr := &Frame{sig: c.sig, deferParent: in.deferParent}
 	in.deferParent = nil

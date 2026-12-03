@@ -126,10 +126,12 @@ func main() { fmt.Println(a, b, c, x, y) }
 // TestVMCompilesEverything makes sure vm.fg is entirely handled by the
 // bytecode compiler, so the test above really exercises the VM.
 func TestVMCompilesEverything(t *testing.T) {
-	src, _ := os.ReadFile("testdata/vm.fg")
-	_, stderr, _ := runMode(t, string(src), false, true)
-	if strings.Contains(stderr, "vm: ") {
-		t.Errorf("functions fell back to the tree walker:\n%s", stderr)
+	for _, name := range []string{"vm.fg", "vmclosure.fg"} {
+		src, _ := os.ReadFile("testdata/" + name)
+		_, stderr, _ := runMode(t, string(src), false, true)
+		if strings.Contains(stderr, "vm: ") {
+			t.Errorf("%s: functions fell back to the tree walker:\n%s", name, stderr)
+		}
 	}
 }
 

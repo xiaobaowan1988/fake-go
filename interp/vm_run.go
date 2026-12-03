@@ -1,6 +1,7 @@
 package interp
 
 import (
+	"fmt"
 	"unicode/utf8"
 
 	"github.com/xiaobaowan1988/fake-go/token"
@@ -9,7 +10,7 @@ import (
 
 // iter is the state of a range loop.
 type iter struct {
-	kind   int // 0 slice, 1 array, 2 string, 3 map, 4 int
+	kind   int // 0 slice, 1 array, 2 string, 3 map, 4 int, 5 channel
 	slice  Slice
 	arr    *ArrayVal
 	str    string
@@ -19,11 +20,15 @@ type iter struct {
 	want   bool // the value is used (copy aggregates)
 	et, kt types.Type
 	unsign bool
+	ch     *Chan
+	in     *Interp
 }
 
 func newIter(x Value, xt types.Type, want bool, in *Interp) *iter {
-	it := &iter{want: want}
+	it := &iter{want: want, in: in}
 	switch u := under(xt).(type) {
+	case *types.Chan:
+		it.kind, it.ch = 5, asChan(x)
 	case *types.Slice:
 		it.kind, it.slice, it.et = 0, x.(Slice), u.Elem()
 		it.n = it.slice.len
@@ -95,6 +100,9 @@ func (it *iter) next() (k, v Value, ok bool) {
 			return e.key, copyAs(cur, it.et), true
 		}
 		return
+	case 5:
+		k, ok = it.in.chanRecv(it.ch)
+		return k, nil, ok
 	case 4:
 		if it.i >= it.n {
 			return
@@ -109,9 +117,11 @@ func (it *iter) next() (k, v Value, ok bool) {
 	return k, v, true
 }
 
-// runVM executes compiled code. Arguments (and the receiver) become the first
-// local slots.
-func (in *Interp) runVM(f *vmFunc, recv Value, hasRecv bool, args []Value) []Value {
+// runVM runs compiled code for closure c. Arguments (and the receiver)
+// become the first local slots; dp is the frame whose deferred call this is
+// (for recover). Functions with defer statements get a Frame that collects
+// the deferred calls and the panic state, as in the tree walker.
+func (in *Interp) runVM(f *vmFunc, c *Closure, recv Value, hasRecv bool, args []Value, dp *Frame) []Value {
 	locals := make([]Value, f.nlocals)
 	if hasRecv {
 		locals[0] = recv
@@ -122,6 +132,50 @@ func (in *Interp) runVM(f *vmFunc, recv Value, hasRecv bool, args []Value) []Val
 	for i, sl := range f.resSlots {
 		locals[sl] = zeroValue(f.resTypes[i])
 	}
+	if !f.hasDefer {
+		return in.vmLoop(f, locals, c.caps, dp, nil)
+	}
+	fr := &Frame{deferParent: dp}
+	var res []Value
+	func() {
+		defer func() {
+			if in.dying {
+				return
+			}
+			if r := recover(); r != nil {
+				fr.panic = in.asPanic(r)
+			}
+		}()
+		res = in.vmLoop(f, locals, c.caps, dp, fr)
+	}()
+	in.runDefers(fr)
+	if fr.panic != nil {
+		panic(fr.panic)
+	}
+	switch {
+	case len(f.allResults) == 0:
+		return nil
+	case f.named:
+		out := make([]Value, len(f.resSlots))
+		for i, sl := range f.resSlots {
+			if f.resBoxed[i] {
+				out[i] = locals[sl].(*Cell).V
+			} else {
+				out[i] = locals[sl]
+			}
+		}
+		return out
+	case res != nil:
+		return res
+	}
+	out := make([]Value, len(f.allResults)) // recovered: zero values
+	for i, t := range f.allResults {
+		out[i] = zeroValue(t)
+	}
+	return out
+}
+
+func (in *Interp) vmLoop(f *vmFunc, locals []Value, caps []*Cell, dp, fr *Frame) []Value {
 	st := make([]Value, 0, 16)
 	code := f.code
 	pc := 0
@@ -139,6 +193,43 @@ func (in *Interp) runVM(f *vmFunc, recv Value, hasRecv bool, args []Value) []Val
 		case opStoreAgg:
 			locals[ins.a] = merge(locals[ins.a], st[len(st)-1], ins.x.(types.Type))
 			st = st[:len(st)-1]
+		case opLoadBox:
+			st = append(st, locals[ins.a].(*Cell).V)
+		case opStoreBox:
+			cell := locals[ins.a].(*Cell)
+			if t, ok := ins.x.(types.Type); ok {
+				cell.V = merge(cell.V, st[len(st)-1], t)
+			} else {
+				cell.V = st[len(st)-1]
+			}
+			st = st[:len(st)-1]
+		case opNewBox:
+			locals[ins.a] = &Cell{st[len(st)-1]}
+			st = st[:len(st)-1]
+		case opBox:
+			locals[ins.a] = &Cell{locals[ins.a]}
+		case opRebox:
+			v := locals[ins.a].(*Cell).V
+			if t, _ := ins.x.(types.Type); t != nil {
+				v = copyAs(v, t)
+			}
+			locals[ins.a] = &Cell{v}
+		case opLoadCell:
+			st = append(st, locals[ins.a])
+		case opLoadFree:
+			st = append(st, caps[ins.a].V)
+		case opStoreFree:
+			cell := caps[ins.a]
+			if t, ok := ins.x.(types.Type); ok {
+				cell.V = merge(cell.V, st[len(st)-1], t)
+			} else {
+				cell.V = st[len(st)-1]
+			}
+			st = st[:len(st)-1]
+		case opLoadCellFree:
+			st = append(st, caps[ins.a])
+		case opAddrG:
+			st = append(st, in.cellOf(ins.x.(*types.Var), in.root))
 		case opLoadG:
 			st = append(st, in.cellOf(ins.x.(*types.Var), in.root).V)
 		case opStoreG:
@@ -310,7 +401,7 @@ func (in *Interp) runVM(f *vmFunc, recv Value, hasRecv bool, args []Value) []Val
 			st = pushResults(st, res, int(ins.b))
 		case opRet:
 			n := int(ins.a)
-			if n == 0 {
+			if n <= 0 {
 				return nil
 			}
 			res := make([]Value, n)
@@ -415,6 +506,120 @@ func (in *Interp) runVM(f *vmFunc, recv Value, hasRecv bool, args []Value) []Val
 			}
 		case opPanic:
 			panic(&Panic{Val: st[len(st)-1]})
+		case opPrint:
+			pi := ins.x.(*printInfo)
+			argc := int(ins.a)
+			out := ""
+			for i := 0; i < argc; i++ {
+				if i > 0 && pi.ln {
+					out += " "
+				}
+				out += in.printArg(st[len(st)-argc+i], pi.ts[i])
+			}
+			if pi.ln {
+				out += "\n"
+			}
+			fmt.Fprint(in.Stderr, out)
+			st = st[:len(st)-argc]
+		case opRecover:
+			if dp == nil || dp.panic == nil {
+				st = append(st, nil)
+			} else {
+				st = append(st, dp.panic.Val)
+				dp.panic = nil
+			}
+		case opClose:
+			in.chanClose(asChan(st[len(st)-1]))
+			st = st[:len(st)-1]
+		case opSend:
+			n := len(st)
+			in.chanSend(asChan(st[n-2]), st[n-1])
+			st = st[:n-2]
+		case opRecv:
+			n := len(st)
+			v, ok := in.chanRecv(asChan(st[n-1]))
+			st[n-1] = v
+			if ins.a == 1 {
+				st = append(st, ok)
+			}
+		case opSelect:
+			info := ins.x.(*selInfo)
+			cases := make([]selCase, len(info.sends))
+			for i := len(cases) - 1; i >= 0; i-- {
+				if info.sends[i] {
+					cases[i] = selCase{ch: asChan(st[len(st)-2]), send: true, val: st[len(st)-1]}
+					st = st[:len(st)-2]
+				} else {
+					cases[i] = selCase{ch: asChan(st[len(st)-1])}
+					st = st[:len(st)-1]
+				}
+			}
+			idx, val, ok := in.selectOp(cases, info.def)
+			st = append(st, int64(idx), val, ok)
+		case opMatch:
+			iv, _ := st[len(st)-1].(*Iface)
+			st[len(st)-1] = iv != nil && in.matches(iv, ins.x.(types.Type))
+		case opUnbox:
+			n := len(st)
+			st[n-1] = in.unbox(st[n-1].(*Iface), ins.x.(types.Type))
+		case opAddrLoc:
+			n := len(st)
+			st[n-1] = in.locAddr(st[n-1].(loc))
+		case opMkClosure:
+			ci := ins.x.(*closureInfo)
+			cl := &Closure{name: "func literal", sig: ci.sig, vm: ci.fn, vmState: 1}
+			if len(ci.caps) > 0 {
+				cl.caps = make([]*Cell, len(ci.caps))
+				for i, cs := range ci.caps {
+					if cs.free {
+						cl.caps[i] = caps[cs.idx]
+					} else {
+						cl.caps[i] = locals[cs.idx].(*Cell)
+					}
+				}
+			}
+			st = append(st, cl)
+		case opMethodVal:
+			ci := ins.x.(*callInfo)
+			n := len(st)
+			base := st[n-1]
+			fn, recv := in.resolveMethod(base, ci.xt, ci.path, ci.fn, func() Value { return base })
+			st[n-1] = &Bound{fn: fn, recv: recv}
+		case opDefer:
+			di := ins.x.(*deferInfo)
+			argc := int(ins.a)
+			var thunk func()
+			switch di.kind {
+			case 3:
+				ch := asChan(st[len(st)-1])
+				thunk = func() { in.chanClose(ch) }
+				st = st[:len(st)-1]
+			default:
+				args := append([]Value(nil), st[len(st)-argc:]...)
+				st = st[:len(st)-argc]
+				switch di.kind {
+				case 0:
+					fv := st[len(st)-1]
+					st = st[:len(st)-1]
+					thunk = func() { in.callWith(fv, nil, false, args) }
+				case 1:
+					if di.ci.val == nil {
+						di.ci.val = in.funcValue(di.ci.fn)
+					}
+					fv := di.ci.val
+					thunk = func() { in.callWith(fv, nil, false, args) }
+				default:
+					base := st[len(st)-1]
+					st = st[:len(st)-1]
+					fn, recv := in.resolveMethod(base, di.ci.xt, di.ci.path, di.ci.fn, func() Value { return base })
+					thunk = func() { in.callWith(fn, recv, true, args) }
+				}
+			}
+			if di.isGo {
+				in.spawn(thunk)
+			} else {
+				fr.defers = append(fr.defers, thunk)
+			}
 		default:
 			panic("interp: bad opcode")
 		}
