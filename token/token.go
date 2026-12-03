@@ -188,3 +188,21 @@ type Token struct {
 	Literal string
 	Pos     Pos
 }
+
+// Precedence returns the binary-operator precedence of t (1 = lowest,
+// 5 = highest), or 0 if t is not a binary operator.
+func (t Type) Precedence() int {
+	switch t {
+	case LOR:
+		return 1
+	case LAND:
+		return 2
+	case EQL, NEQ, LSS, LEQ, GTR, GEQ:
+		return 3
+	case ADD, SUB, OR, XOR:
+		return 4
+	case MUL, QUO, REM, SHL, SHR, AND, AND_NOT:
+		return 5
+	}
+	return 0
+}

@@ -6,13 +6,16 @@ import (
 	"io"
 	"os"
 
+	"github.com/xiaobaowan1988/fake-go/ast"
 	"github.com/xiaobaowan1988/fake-go/lexer"
+	"github.com/xiaobaowan1988/fake-go/parser"
 )
 
 const usage = `usage: fakego <command> [file]
 
 commands:
   lex <file>    print the token stream of a source file ("-" reads stdin)
+  parse <file>  print the syntax tree of a source file ("-" reads stdin)
 `
 
 func main() {
@@ -21,26 +24,47 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
-	case "lex":
+	case "lex", "parse":
 		if len(os.Args) != 3 {
 			fmt.Fprint(os.Stderr, usage)
 			os.Exit(2)
 		}
-		os.Exit(runLex(os.Args[2]))
+		if os.Args[1] == "lex" {
+			os.Exit(runLex(os.Args[2]))
+		}
+		os.Exit(runParse(os.Args[2]))
 	default:
 		fmt.Fprintf(os.Stderr, "fakego: unknown command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
 	}
 }
 
-func runLex(path string) int {
-	var src []byte
-	var err error
+func readSource(path string) ([]byte, error) {
 	if path == "-" {
-		src, err = io.ReadAll(os.Stdin)
-	} else {
-		src, err = os.ReadFile(path)
+		return io.ReadAll(os.Stdin)
 	}
+	return os.ReadFile(path)
+}
+
+func runParse(path string) int {
+	src, err := readSource(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fakego:", err)
+		return 1
+	}
+	f, errs := parser.ParseFile(src)
+	if len(errs) == 0 {
+		fmt.Println(ast.Dump(f))
+		return 0
+	}
+	for _, e := range errs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", path, e)
+	}
+	return 1
+}
+
+func runLex(path string) int {
+	src, err := readSource(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakego:", err)
 		return 1

@@ -161,19 +161,19 @@ skip:
 		}
 	case isDigit(ch) || (ch == '.' && isDigit(rune(l.peek(1)))):
 		typ = l.scanNumber(p)
-		insertSemi = typ != token.ILLEGAL
+		insertSemi = true // even a malformed literal ends its line
 	default:
 		l.advance() // consume ch
 		switch ch {
 		case '"':
 			typ = l.scanString(p)
-			insertSemi = typ != token.ILLEGAL
+			insertSemi = true // even a malformed literal ends its line
 		case '`':
 			typ = l.scanRawString(p)
-			insertSemi = typ != token.ILLEGAL
+			insertSemi = true // even a malformed literal ends its line
 		case '\'':
 			typ = l.scanChar(p)
-			insertSemi = typ != token.ILLEGAL
+			insertSemi = true // even a malformed literal ends its line
 		case '(':
 			typ = token.LPAREN
 		case ')':

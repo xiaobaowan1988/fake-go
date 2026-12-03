@@ -1,0 +1,201 @@
+package main
+
+import (
+	"fmt"
+	m "math"
+	. "strings"
+)
+
+import "os"
+
+const Pi = 3.14
+
+const (
+	A = iota
+	B
+	C
+)
+
+var x, y int = 1, 2
+var (
+	s    string
+	list = []int{1, 2, 3}
+)
+
+type Celsius float64
+type Alias = int
+
+type Point struct {
+	X, Y int
+	name string `json:"name"`
+	*Embedded
+	fmt.Stringer
+}
+
+type Shape interface {
+	Area() float64
+	Scale(f float64) (Shape, error)
+	fmt.Stringer
+}
+
+type Handler func(w int, args ...string) error
+
+func (p *Point) Move(dx, dy int) { p.X += dx; p.Y += dy }
+
+func (Point) Zero() Point { return Point{} }
+
+func add(a, b int) int { return a + b }
+
+func divmod(a, b int) (q, r int) {
+	q = a / b
+	r = a % b
+	return
+}
+
+func variadic(prefix string, xs ...int) {}
+
+func external(int, string) bool
+
+func main() {
+	// declarations and short vars
+	var n int
+	const k = 10
+	type local struct{ v int }
+	a, b := 1, 2
+	a, b = b, a
+	a += 2
+	a <<= 1
+	a++
+	b--
+
+	// composite literals
+	p := &Point{X: 1, Y: 2}
+	pts := []Point{{1, 2}, {X: 3}}
+	mp := map[string][]int{"a": {1}, "b": nil}
+	arr := [...]int{1, 2, 3}
+	grid := [3][3]int{}
+	anon := struct{ a int }{a: 1}
+	_, _, _, _, _, _ = p, pts, mp, arr, grid, anon
+
+	// slices, indexes, conversions, type assertions
+	_ = arr[1:2]
+	_ = arr[:]
+	_ = arr[1:2:3]
+	_ = []byte("hi")
+	_ = (*Point)(nil)
+	_ = interface{}(a).(int)
+	v, ok := interface{}(a).(int)
+	_, _ = v, ok
+
+	// control flow
+	if a > 0 {
+		a = 1
+	} else if a < 0 {
+		a = -1
+	} else {
+		a = 0
+	}
+	if x := f(); x > 0 && x < 10 || x == 100 {
+	}
+	if (Point{1, 2}) == *p {
+	}
+
+	for {
+		break
+	}
+	for a < 10 {
+		a++
+	}
+	for i := 0; i < 10; i++ {
+		continue
+	}
+	for ; ; {
+		break
+	}
+	for range pts {
+	}
+	for i := range pts {
+		_ = i
+	}
+	for i, pt := range pts {
+		_, _ = i, pt
+	}
+	for k, v = range mp {
+	}
+	for _, c := range []int{1, 2, 3} {
+		_ = c
+	}
+
+outer:
+	for i := 0; i < 3; i++ {
+		for j := 0; j < 3; j++ {
+			if j == 1 {
+				continue outer
+			}
+			if i == 2 {
+				break outer
+			}
+		}
+	}
+	goto end
+
+	switch a {
+	case 1, 2:
+		fallthrough
+	case 3:
+	default:
+	}
+	switch {
+	case a > 1:
+	}
+	switch x := f(); x {
+	}
+
+	var any interface{}
+	switch t := any.(type) {
+	case int, string:
+		_ = t
+	case []int, map[string]int, *Point, func(), chan int, nil:
+	default:
+	}
+	switch any.(type) {
+	}
+
+	// concurrency
+	ch := make(chan int, 1)
+	var send chan<- int = ch
+	var recv <-chan int = ch
+	go func() { ch <- 1 }()
+	go worker(ch)
+	defer close(ch)
+	defer func() {
+		_ = recover()
+	}()
+	send <- 2
+	x2 := <-recv
+	_ = x2
+	select {
+	case v := <-ch:
+		_ = v
+	case v, ok := <-ch:
+		_, _ = v, ok
+	case ch <- 1:
+	case <-ch:
+	default:
+	}
+
+	// func literals and calls
+	fn := func(a, b int) int { return a + b }
+	_ = fn(1, 2)
+	_ = func() {}
+	fmt.Println("hello", 1, 2.5, 'c', `raw`, xs...)
+	{
+		inner := 1
+		_ = inner
+	}
+	;
+end:
+}
+
+func worker(ch chan int) {}
+func f() int            { return 1 }
