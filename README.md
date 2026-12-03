@@ -30,9 +30,9 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [x] 1a. Lexer
 - [x] 1b. AST + recursive-descent parser (generics not yet supported)
 - [x] 2. Type checker (no generics; see types/doc notes below)
-- [x] 3. Tree-walking interpreter (no goroutines/channels yet; see below)
+- [x] 3. Tree-walking interpreter
 - [ ] 4. Interfaces and method sets
-- [ ] 5. Goroutines, channels, select
+- [x] 5. Goroutines, channels, select, sync, virtual-clock time.Sleep
 - [ ] 6. Bytecode VM / codegen
 - [ ] 7. Garbage collector
 - [ ] 8. Standard library and toolchain
@@ -92,8 +92,21 @@ Testing is differential: `interp/testdata/*.fg` are also valid Go programs, and
 their `.out` files were produced by the real Go toolchain, so the interpreter is
 compared against Go itself (`go test ./interp`).
 
-Known gaps (by design, for later stages): goroutines, channels and `select`
-report "not supported yet" (stage 5); arguments of deferred *built-in* calls
+Known gaps (by design, for later stages): arguments of deferred *built-in* calls
 are evaluated late; map iteration is insertion ordered rather than random;
 no generics; speed is that of a tree walker (fib(27) takes about a second -
 the bytecode VM in stage 6 is the fix).
+
+### Concurrency (stage 5)
+
+Goroutines are real Go goroutines, but a baton (`interp/sched.go`) lets only
+one run at a time and hands it over only when the running one blocks or exits.
+There is no preemption, so interpreter state needs no locks, runs are
+deterministic, and deadlock detection is exact: nothing runnable and nothing
+sleeping means `fatal error: all goroutines are asleep - deadlock!`. Channels
+(buffered/unbuffered, close, `range`, nil channels), `select` (with `default`
+and send cases; the first ready case wins instead of a random one), `sync`
+(`Mutex`, `RWMutex`, `WaitGroup`, `Once`), `runtime.Gosched` and `time.Sleep`
+work. `time.Sleep` uses a virtual clock that jumps ahead when all goroutines
+are idle, so sleeping programs run instantly. A panic in any goroutine ends the
+program with exit code 2, like Go.

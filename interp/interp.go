@@ -115,7 +115,8 @@ type Interp struct {
 	deferParent *Frame
 	depth       int
 	addrs       map[any]uintptr
-	dying       bool // an exit or fatal error is unwinding the stack
+	sched
+	dying bool // an exit or fatal error is unwinding the stack
 }
 
 // New prepares an interpreter for the checked file. info must be the Info
@@ -144,6 +145,7 @@ func New(file *ast.File, pkg *types.Package, info *types.Info, imp types.Importe
 		in.stringerT = p.Scope.Lookup("Stringer").Type()
 	}
 	in.registerNatives()
+	in.initSched()
 	return in
 }
 
@@ -626,7 +628,8 @@ func (in *Interp) evalMulti(e ast.Expr, env *Env) []Value {
 	case *ast.TypeAssertExpr:
 		return in.typeAssert(x, env, true)
 	case *ast.UnaryExpr:
-		in.unsupported("channel receive")
+		v, ok := in.chanRecv(asChan(in.eval(x.X, env)))
+		return []Value{v, ok}
 	}
 	panic(fmt.Sprintf("interp: evalMulti(%T)", e))
 }
@@ -657,6 +660,8 @@ func (in *Interp) tupleTypes(e ast.Expr, n int) []types.Type {
 		out[0] = under(in.typeOf(x.X)).(*types.Map).Elem()
 	case *ast.TypeAssertExpr:
 		out[0] = in.typeOf(x.Type)
+	case *ast.UnaryExpr:
+		out[0] = under(in.typeOf(x.X)).(*types.Chan).Elem()
 	}
 	out[1] = types.Typ[types.Bool]
 	return out

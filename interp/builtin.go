@@ -108,7 +108,8 @@ func (in *Interp) builtin(id types.BuiltinID, call *ast.CallExpr, env *Env) []Va
 		return []Value{v}
 
 	case types.BuiltinClose:
-		in.unsupported("close")
+		in.chanClose(asChan(in.eval(args[0], env)))
+		return nil
 	}
 	panic(fmt.Sprintf("interp: builtin %s", id))
 }
@@ -145,7 +146,14 @@ func (in *Interp) lenCap(isCap bool, arg ast.Expr, env *Env) Value {
 		m, _ := v.(*MapVal)
 		return int64(m.Len())
 	case *types.Chan:
-		in.unsupported("len of channel")
+		ch := asChan(v)
+		if ch == nil {
+			return int64(0)
+		}
+		if isCap {
+			return int64(ch.cap)
+		}
+		return int64(len(ch.buf))
 	}
 	panic("interp: bad len argument")
 }
@@ -199,7 +207,11 @@ func (in *Interp) make(call *ast.CallExpr, env *Env) Value {
 	case *types.Map:
 		return newMap(u.Key())
 	case *types.Chan:
-		in.unsupported("make(chan)")
+		n := 0
+		if len(call.Args) > 1 {
+			n = intArg(1)
+		}
+		return &Chan{elem: u.Elem(), cap: n}
 	}
 	panic("interp: bad make")
 }

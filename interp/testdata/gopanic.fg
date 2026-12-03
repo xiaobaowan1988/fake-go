@@ -1,0 +1,15 @@
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+func main() {
+	fmt.Println("start")
+	go func() {
+		panic("in goroutine")
+	}()
+	time.Sleep(time.Second)
+	fmt.Println("not reached")
+}

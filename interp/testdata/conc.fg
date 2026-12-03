@@ -1,0 +1,173 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+)
+
+func worker(id int, jobs <-chan int, results chan<- int, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for j := range jobs {
+		results <- j * j
+	}
+	_ = id
+}
+
+func producer(n int) <-chan int {
+	ch := make(chan int)
+	go func() {
+		defer close(ch)
+		for i := 0; i < n; i++ {
+			ch <- i
+		}
+	}()
+	return ch
+}
+
+type SafeCounter struct {
+	mu sync.Mutex
+	m  map[string]int
+}
+
+func (c *SafeCounter) Inc(k string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m[k]++
+}
+
+func main() {
+	// worker pool
+	jobs := make(chan int, 10)
+	results := make(chan int, 10)
+	var wg sync.WaitGroup
+	for w := 0; w < 3; w++ {
+		wg.Add(1)
+		go worker(w, jobs, results, &wg)
+	}
+	for i := 1; i <= 9; i++ {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	close(results)
+	var rs []int
+	for r := range results {
+		rs = append(rs, r)
+	}
+	sort.Ints(rs)
+	fmt.Println(rs)
+
+	// pipeline
+	sum := 0
+	for v := range producer(5) {
+		sum += v
+	}
+	fmt.Println("sum", sum)
+
+	// mutex
+	c := SafeCounter{m: map[string]int{}}
+	var wg2 sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg2.Add(1)
+		go func() {
+			defer wg2.Done()
+			c.Inc("k")
+		}()
+	}
+	wg2.Wait()
+	fmt.Println(c.m["k"])
+
+	// unbuffered ping-pong
+	ping, pong := make(chan string), make(chan string)
+	go func() {
+		for m := range ping {
+			pong <- m + "!"
+		}
+		close(pong)
+	}()
+	for _, w := range []string{"a", "b"} {
+		ping <- w
+		fmt.Println(<-pong)
+	}
+	close(ping)
+	v, ok := <-pong
+	fmt.Printf("%q %v\n", v, ok)
+
+	// select with timeout and default
+	ch := make(chan int)
+	select {
+	case x := <-ch:
+		fmt.Println("got", x)
+	default:
+		fmt.Println("nothing ready")
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		ch <- 42
+	}()
+	done := make(chan bool)
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		done <- true
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case x := <-ch:
+			fmt.Println("ch", x)
+		case <-done:
+			fmt.Println("done first")
+		}
+	}
+
+	// select send, nil channel, len/cap
+	out := make(chan int, 2)
+	var nilch chan int
+	for i := 0; i < 3; i++ {
+		select {
+		case out <- i:
+			fmt.Println("sent", i, len(out), cap(out))
+		case <-nilch:
+			fmt.Println("impossible")
+		default:
+			fmt.Println("full")
+		}
+	}
+
+	// once, rwmutex, sleep ordering
+	var once sync.Once
+	for i := 0; i < 3; i++ {
+		once.Do(func() { fmt.Println("once") })
+	}
+	var order []int
+	var mu sync.RWMutex
+	var wg3 sync.WaitGroup
+	for _, d := range []int{30, 10, 20} {
+		wg3.Add(1)
+		go func(d int) {
+			defer wg3.Done()
+			time.Sleep(time.Duration(d) * time.Millisecond)
+			mu.Lock()
+			order = append(order, d)
+			mu.Unlock()
+		}(d)
+	}
+	wg3.Wait()
+	mu.RLock()
+	fmt.Println(order)
+	mu.RUnlock()
+
+	// recover from send on closed channel
+	func() {
+		defer func() { fmt.Println("recovered:", recover()) }()
+		cc := make(chan int, 1)
+		close(cc)
+		cc <- 1
+	}()
+	func() {
+		defer func() { fmt.Println("recovered:", recover()) }()
+		var cc chan int
+		close(cc)
+	}()
+}

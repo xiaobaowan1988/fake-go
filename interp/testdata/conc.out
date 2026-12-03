@@ -1,0 +1,16 @@
+[1 4 9 16 25 36 49 64 81]
+sum 10
+50
+a!
+b!
+"" false
+nothing ready
+done first
+ch 42
+sent 0 1 2
+sent 1 2 2
+full
+once
+[10 20 30]
+recovered: send on closed channel
+recovered: close of nil channel

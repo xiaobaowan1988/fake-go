@@ -98,6 +98,8 @@ func (in *Interp) exec(s ast.Stmt, env *Env) ctl {
 			return in.execSwitch(inner, env, s.Label.Name)
 		case *ast.TypeSwitchStmt:
 			return in.execTypeSwitch(inner, env, s.Label.Name)
+		case *ast.SelectStmt:
+			return in.execSelect(inner, env, s.Label.Name)
 		}
 		return in.exec(s.Stmt, env)
 	case *ast.BranchStmt:
@@ -119,11 +121,13 @@ func (in *Interp) exec(s ast.Stmt, env *Env) ctl {
 	case *ast.DeferStmt:
 		env.fr.defers = append(env.fr.defers, in.prepareDefer(s.Call, env))
 	case *ast.GoStmt:
-		in.unsupported("go statement (goroutines arrive in stage 5)")
+		in.spawn(in.prepareDefer(s.Call, env))
 	case *ast.SendStmt:
-		in.unsupported("channel send")
+		ch := asChan(in.eval(s.Chan, env))
+		et := under(in.typeOf(s.Chan)).(*types.Chan).Elem()
+		in.chanSend(ch, in.evalAs(s.Value, et, env))
 	case *ast.SelectStmt:
-		in.unsupported("select")
+		return in.execSelect(s, env, "")
 	case *ast.EmptyStmt:
 	default:
 		panic(fmt.Sprintf("interp: cannot execute %T", s))
@@ -309,7 +313,16 @@ func (in *Interp) execRange(s *ast.RangeStmt, env *Env, label string) ctl {
 			}
 		}
 	case *types.Chan:
-		in.unsupported("range over channel")
+		ch := asChan(x)
+		for {
+			v, ok := in.chanRecv(ch)
+			if !ok {
+				break
+			}
+			if stop, res := iter(v, nil, u.Elem(), nil); stop {
+				return res
+			}
+		}
 	default:
 		in.unsupported("range over " + typeString(xt))
 	}

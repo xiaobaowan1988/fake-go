@@ -78,7 +78,7 @@ func TestRuntimeErrors(t *testing.T) {
 		{"assert", `var i any = "s"; _ = i.(int)`, "interface conversion: interface {} is string, not int", 2},
 		{"slice", "a := []int{1, 2}; n := 5; _ = a[:n]", "slice bounds out of range [:5] with capacity 2", 2},
 		{"exit", "os.Exit(7)", "", 7},
-		{"go", "go func() {}()", "go statement", 2},
+		{"closeclosed", "c := make(chan int); close(c); close(c)", "close of closed channel", 2},
 		{"recursion", "var f func(); f = func() { f() }; f()", "stack overflow", 2},
 	}
 	for _, tt := range tests {

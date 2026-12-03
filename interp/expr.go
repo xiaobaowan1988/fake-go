@@ -825,7 +825,8 @@ func (in *Interp) unary(e *ast.UnaryExpr, env *Env) Value {
 	case token.AND:
 		return in.addrOf(e.X, env)
 	case token.ARROW:
-		in.unsupported("channel receive")
+		v, _ := in.chanRecv(asChan(in.eval(e.X, env)))
+		return v
 	}
 	x := in.eval(e.X, env)
 	t := in.typeOf(e)

@@ -266,11 +266,11 @@ func init() {
 		return nil
 	}
 
-	// ---- sync (no goroutines yet: locks never contend)
+	// ---- sync, time, runtime scheduling
 	natives["sync.Mutex.Lock"] = func(in *Interp, a []Value) []Value {
 		sv := a[0].(*StructVal)
-		if sv.Fields[0].(bool) {
-			in.die(&fatal{"all goroutines are asleep - deadlock!"})
+		for sv.Fields[0].(bool) {
+			in.waitOn(sv)
 		}
 		sv.Fields[0] = true
 		return nil
@@ -281,22 +281,79 @@ func init() {
 			in.die(&fatal{"sync: unlock of unlocked Mutex"})
 		}
 		sv.Fields[0] = false
+		in.wakeAll(sv)
+		return nil
+	}
+	natives["sync.RWMutex.Lock"] = func(in *Interp, a []Value) []Value {
+		sv := a[0].(*StructVal)
+		for sv.Fields[0].(bool) || sv.Fields[1].(int64) > 0 {
+			in.waitOn(sv)
+		}
+		sv.Fields[0] = true
+		return nil
+	}
+	natives["sync.RWMutex.Unlock"] = func(in *Interp, a []Value) []Value {
+		sv := a[0].(*StructVal)
+		if !sv.Fields[0].(bool) {
+			in.die(&fatal{"sync: Unlock of unlocked RWMutex"})
+		}
+		sv.Fields[0] = false
+		in.wakeAll(sv)
+		return nil
+	}
+	natives["sync.RWMutex.RLock"] = func(in *Interp, a []Value) []Value {
+		sv := a[0].(*StructVal)
+		for sv.Fields[0].(bool) {
+			in.waitOn(sv)
+		}
+		sv.Fields[1] = sv.Fields[1].(int64) + 1
+		return nil
+	}
+	natives["sync.RWMutex.RUnlock"] = func(in *Interp, a []Value) []Value {
+		sv := a[0].(*StructVal)
+		if sv.Fields[1].(int64) <= 0 {
+			in.die(&fatal{"sync: RUnlock of unlocked RWMutex"})
+		}
+		sv.Fields[1] = sv.Fields[1].(int64) - 1
+		in.wakeAll(sv)
+		return nil
+	}
+	natives["sync.Once.Do"] = func(in *Interp, a []Value) []Value {
+		sv := a[0].(*StructVal)
+		if !sv.Fields[0].(bool) {
+			sv.Fields[0] = true
+			in.call(a[1], nil)
+		}
 		return nil
 	}
 	natives["sync.WaitGroup.Add"] = func(in *Interp, a []Value) []Value {
 		sv := a[0].(*StructVal)
-		sv.Fields[0] = sv.Fields[0].(int64) + a[1].(int64)
+		n := sv.Fields[0].(int64) + a[1].(int64)
+		sv.Fields[0] = n
+		if n < 0 {
+			in.panicMsg("sync: negative WaitGroup counter")
+		}
+		if n == 0 {
+			in.wakeAll(sv)
+		}
 		return nil
 	}
 	natives["sync.WaitGroup.Done"] = func(in *Interp, a []Value) []Value {
-		sv := a[0].(*StructVal)
-		sv.Fields[0] = sv.Fields[0].(int64) - 1
-		return nil
+		return natives["sync.WaitGroup.Add"](in, []Value{a[0], int64(-1)})
 	}
 	natives["sync.WaitGroup.Wait"] = func(in *Interp, a []Value) []Value {
-		if a[0].(*StructVal).Fields[0].(int64) > 0 {
-			in.die(&fatal{"all goroutines are asleep - deadlock!"})
+		sv := a[0].(*StructVal)
+		for sv.Fields[0].(int64) > 0 {
+			in.waitOn(sv)
 		}
+		return nil
+	}
+	natives["time.Sleep"] = func(in *Interp, a []Value) []Value {
+		in.sleep(a[0].(int64))
+		return nil
+	}
+	natives["runtime.Gosched"] = func(in *Interp, a []Value) []Value {
+		in.yield()
 		return nil
 	}
 }

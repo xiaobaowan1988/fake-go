@@ -43,6 +43,8 @@ type rtError struct {
 
 func (e *rtError) Error() string
 func (e *rtError) RuntimeError()
+
+func Gosched()
 `,
 	"strconv": `package strconv
 
@@ -139,6 +141,21 @@ func Float64s(x []float64)
 func Slice(x any, less func(i, j int) bool)
 func SearchInts(a []int, x int) int
 `,
+	"time": `package time
+
+type Duration int64
+
+const (
+	Nanosecond  Duration = 1
+	Microsecond          = 1000 * Nanosecond
+	Millisecond          = 1000 * Microsecond
+	Second               = 1000 * Millisecond
+	Minute               = 60 * Second
+	Hour                 = 60 * Minute
+)
+
+func Sleep(d Duration)
+`,
 	"sync": `package sync
 
 type Mutex struct {
@@ -147,6 +164,22 @@ type Mutex struct {
 
 func (m *Mutex) Lock()
 func (m *Mutex) Unlock()
+
+type RWMutex struct {
+	w bool
+	r int
+}
+
+func (m *RWMutex) Lock()
+func (m *RWMutex) Unlock()
+func (m *RWMutex) RLock()
+func (m *RWMutex) RUnlock()
+
+type Once struct {
+	done bool
+}
+
+func (o *Once) Do(f func())
 
 type WaitGroup struct {
 	n int
