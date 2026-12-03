@@ -19,41 +19,20 @@ func (in *Interp) builtin(id types.BuiltinID, call *ast.CallExpr, env *Env) []Va
 		st := in.typeOf(call)
 		et := under(st).(*types.Slice).Elem()
 		s := in.evalAs(args[0], st, env).(Slice)
-		var vs []Value
 		if call.Ellipsis {
-			src := in.eval(args[1], env)
-			if str, ok := src.(string); ok {
-				for i := 0; i < len(str); i++ {
-					vs = append(vs, uint64(str[i]))
-				}
-			} else {
-				for _, v := range src.(Slice).elems() {
-					vs = append(vs, copyAs(v, et))
-				}
-			}
-		} else {
-			for _, a := range args[1:] {
-				vs = append(vs, in.evalAs(a, et, env))
-			}
+			return []Value{appendSpread(s, in.eval(args[1], env), et)}
+		}
+		var vs []Value
+		for _, a := range args[1:] {
+			vs = append(vs, in.evalAs(a, et, env))
 		}
 		return []Value{appendVals(s, vs, et)}
 
 	case types.BuiltinCopy:
 		dst := in.eval(args[0], env).(Slice)
 		src := in.eval(args[1], env)
-		var from []Value
-		if str, ok := src.(string); ok {
-			for i := 0; i < len(str); i++ {
-				from = append(from, uint64(str[i]))
-			}
-		} else {
-			from = append([]Value(nil), src.(Slice).elems()...)
-		}
-		n := min(dst.len, len(from))
-		for i := 0; i < n; i++ {
-			dst.base.elems[dst.off+i] = copyAs(from[i], under(in.typeOf(args[0])).(*types.Slice).Elem())
-		}
-		return []Value{int64(n)}
+		et := under(in.typeOf(args[0])).(*types.Slice).Elem()
+		return []Value{copyBuiltin(dst, src, et)}
 
 	case types.BuiltinDelete:
 		mt := under(in.typeOf(args[0])).(*types.Map)
@@ -128,8 +107,11 @@ func (in *Interp) printArg(v Value, t types.Type) string {
 }
 
 func (in *Interp) lenCap(isCap bool, arg ast.Expr, env *Env) Value {
-	v := in.eval(arg, env)
-	switch u := under(in.typeOf(arg)).(type) {
+	return in.lenCapVal(in.eval(arg, env), in.typeOf(arg), isCap)
+}
+
+func (in *Interp) lenCapVal(v Value, t types.Type, isCap bool) Value {
+	switch u := under(t).(type) {
 	case *types.Basic:
 		return int64(len(v.(string)))
 	case *types.Slice:
@@ -158,6 +140,38 @@ func (in *Interp) lenCap(isCap bool, arg ast.Expr, env *Env) Value {
 	panic("interp: bad len argument")
 }
 
+// copyBuiltin implements copy(dst, src) (src may be a string).
+func copyBuiltin(dst Slice, src Value, et types.Type) int64 {
+	var from []Value
+	if str, ok := src.(string); ok {
+		for i := 0; i < len(str); i++ {
+			from = append(from, uint64(str[i]))
+		}
+	} else {
+		from = append([]Value(nil), src.(Slice).elems()...)
+	}
+	n := min(dst.len, len(from))
+	for i := 0; i < n; i++ {
+		dst.base.elems[dst.off+i] = copyAs(from[i], et)
+	}
+	return int64(n)
+}
+
+// appendSpread implements append(s, src...) (src may be a string).
+func appendSpread(s Slice, src Value, et types.Type) Slice {
+	var vs []Value
+	if str, ok := src.(string); ok {
+		for i := 0; i < len(str); i++ {
+			vs = append(vs, uint64(str[i]))
+		}
+	} else {
+		for _, v := range src.(Slice).elems() {
+			vs = append(vs, copyAs(v, et))
+		}
+	}
+	return appendVals(s, vs, et)
+}
+
 // appendVals appends vs to s, reallocating like Go when the capacity is
 // exceeded. Slots beyond the length of a fresh array stay nil until used.
 func appendVals(s Slice, vs []Value, et types.Type) Slice {
@@ -182,34 +196,38 @@ func appendVals(s Slice, vs []Value, et types.Type) Slice {
 
 func (in *Interp) make(call *ast.CallExpr, env *Env) Value {
 	t := in.typeOf(call.Args[0])
-	intArg := func(i int) int {
-		n := toInt(in.eval(call.Args[i], env))
+	var sizes []int64
+	for _, a := range call.Args[1:] {
+		sizes = append(sizes, toInt(in.eval(a, env)))
+	}
+	return in.makeVal(t, sizes)
+}
+
+func (in *Interp) makeVal(t types.Type, sizes []int64) Value {
+	switch u := under(t).(type) {
+	case *types.Slice:
+		n := sizes[0]
 		if n < 0 {
 			in.rtPanic("makeslice: len out of range")
 		}
-		return int(n)
-	}
-	switch u := under(t).(type) {
-	case *types.Slice:
-		n := intArg(1)
 		c := n
-		if len(call.Args) > 2 {
-			c = intArg(2)
+		if len(sizes) > 1 {
+			c = sizes[1]
 			if c < n {
 				in.rtPanic("makeslice: cap out of range")
 			}
 		}
 		elems := make([]Value, c)
-		for i := 0; i < n; i++ {
+		for i := int64(0); i < n; i++ {
 			elems[i] = zeroValue(u.Elem())
 		}
-		return Slice{base: &backing{elems}, len: n, cap: c}
+		return Slice{base: &backing{elems}, len: int(n), cap: int(c)}
 	case *types.Map:
 		return newMap(u.Key())
 	case *types.Chan:
 		n := 0
-		if len(call.Args) > 1 {
-			n = intArg(1)
+		if len(sizes) > 0 {
+			n = int(sizes[0])
 		}
 		return &Chan{elem: u.Elem(), cap: n}
 	}

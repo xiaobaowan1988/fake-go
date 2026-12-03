@@ -16,6 +16,11 @@ import (
 // run type-checks and runs src, returning stdout, stderr and the exit code.
 func run(t *testing.T, src string) (string, string, int) {
 	t.Helper()
+	return runMode(t, src, false, false)
+}
+
+func runMode(t *testing.T, src string, noVM, trace bool) (string, string, int) {
+	t.Helper()
 	f, perrs := parser.ParseFile([]byte(src))
 	if len(perrs) > 0 {
 		t.Fatalf("parse error: %v", perrs[0])
@@ -29,6 +34,7 @@ func run(t *testing.T, src string) (string, string, int) {
 	var out, errb bytes.Buffer
 	in := interp.New(f, pkg, info, imp)
 	in.Stdout, in.Stderr = &out, &errb
+	in.NoVM, in.TraceVM = noVM, trace
 	code := in.Run()
 	return out.String(), errb.String(), code
 }
@@ -53,12 +59,15 @@ func TestGolden(t *testing.T) {
 			if b, err := os.ReadFile(strings.TrimSuffix(file, ".fg") + ".code"); err == nil {
 				wantCode, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 			}
-			got, stderr, code := run(t, string(src))
-			if got != string(want) {
-				t.Errorf("stdout differs\n--- got ---\n%s\n--- want ---\n%s\nstderr: %s", got, want, stderr)
-			}
-			if code != wantCode {
-				t.Errorf("exit code = %d, want %d (stderr: %s)", code, wantCode, stderr)
+			for _, noVM := range []bool{false, true} {
+				mode := map[bool]string{false: "vm", true: "tree"}[noVM]
+				got, stderr, code := runMode(t, string(src), noVM, false)
+				if got != string(want) {
+					t.Errorf("[%s] stdout differs\n--- got ---\n%s\n--- want ---\n%s\nstderr: %s", mode, got, want, stderr)
+				}
+				if code != wantCode {
+					t.Errorf("[%s] exit code = %d, want %d (stderr: %s)", mode, code, wantCode, stderr)
+				}
 			}
 		})
 	}
@@ -111,5 +120,41 @@ func main() { fmt.Println(a, b, c, x, y) }
 	want := "f\ninit1 11\ninit2\n11 10 5 1 y\n"
 	if out != want || code != 0 {
 		t.Errorf("got %q (code %d), want %q", out, code, want)
+	}
+}
+
+// TestVMCompilesEverything makes sure vm.fg is entirely handled by the
+// bytecode compiler, so the test above really exercises the VM.
+func TestVMCompilesEverything(t *testing.T) {
+	src, _ := os.ReadFile("testdata/vm.fg")
+	_, stderr, _ := runMode(t, string(src), false, true)
+	if strings.Contains(stderr, "vm: ") {
+		t.Errorf("functions fell back to the tree walker:\n%s", stderr)
+	}
+}
+
+func BenchmarkFib(b *testing.B) {
+	src := `package main
+func fib(n int) int {
+	if n < 2 {
+		return n
+	}
+	return fib(n-1) + fib(n-2)
+}
+func main() { _ = fib(22) }
+`
+	for _, noVM := range []bool{false, true} {
+		name := map[bool]string{false: "vm", true: "tree"}[noVM]
+		b.Run(name, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				f, _ := parser.ParseFile([]byte(src))
+				imp := types.NewStubImporter()
+				info := types.NewInfo()
+				pkg, _ := types.Check("main", f, &types.Config{Importer: imp}, info)
+				in := interp.New(f, pkg, info, imp)
+				in.NoVM = noVM
+				in.Run()
+			}
+		})
 	}
 }

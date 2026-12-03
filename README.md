@@ -33,7 +33,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [x] 3. Tree-walking interpreter
 - [ ] 4. Interfaces and method sets
 - [x] 5. Goroutines, channels, select, sync, virtual-clock time.Sleep
-- [ ] 6. Bytecode VM / codegen
+- [x] 6. Bytecode VM (hybrid: compiled functions + tree-walker fallback)
 - [ ] 7. Garbage collector
 - [ ] 8. Standard library and toolchain
 - [ ] 9. Self-hosting
@@ -94,8 +94,7 @@ compared against Go itself (`go test ./interp`).
 
 Known gaps (by design, for later stages): arguments of deferred *built-in* calls
 are evaluated late; map iteration is insertion ordered rather than random;
-no generics; speed is that of a tree walker (fib(27) takes about a second -
-the bytecode VM in stage 6 is the fix).
+no generics.
 
 ### Concurrency (stage 5)
 
@@ -110,3 +109,22 @@ and send cases; the first ready case wins instead of a random one), `sync`
 work. `time.Sleep` uses a virtual clock that jumps ahead when all goroutines
 are idle, so sleeping programs run instantly. A panic in any goroutine ends the
 program with exit code 2, like Go.
+
+### Bytecode VM (stage 6)
+
+`interp/vm_compile.go` compiles the body of every top-level function and
+method into code for a stack machine (`interp/vm_run.go`): locals are numbered
+slots, `int` arithmetic and comparisons have dedicated opcodes, control flow is
+jumps, and assignment targets with operands (`a[i]`, `p.f`, `*p`) go through a
+`loc` value. Calls, method dispatch, conversions, formatting, natives and the
+scheduler are shared with the tree walker.
+
+It is a *hybrid*: the compiler gives up on a function that uses closures,
+`defer`, `go`, `select`, channels, labels, `goto`, type switches, method values,
+`recover`, or takes the address of a non-aggregate local, and that function keeps
+running in the tree walker. Compiled and interpreted functions call each other
+freely, so every program works and the hot, plain code gets faster
+(fib(27) + a 2M-iteration loop: 1.24s -> 0.23s). `FAKEGO_NOVM=1` turns the VM
+off, `FAKEGO_TRACEVM=1` lists the functions that fell back. All golden tests run
+in both modes (`go test ./interp`). A future step would be to compile closures
+(captured variables need boxed slots) and `defer`.

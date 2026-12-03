@@ -219,42 +219,14 @@ func (in *Interp) locate(e ast.Expr, env *Env) loc {
 		v := in.info.Uses[e.Sel].(*types.Var)
 		return loc{cell: in.cellOf(v, env), t: v.Type()}
 	case *ast.IndexExpr:
-		xt := under(in.typeOf(e.X))
-		switch xt := xt.(type) {
-		case *types.Map:
-			m, _ := in.eval(e.X, env).(*MapVal)
-			return loc{m: m, key: in.evalAs(e.Index, xt.Key(), env), isMap: true, t: xt.Elem()}
-		case *types.Slice:
-			s := in.eval(e.X, env).(Slice)
-			i := in.evalIndex(e.Index, env, s.len)
-			return loc{owner: s.base, idx: s.off + i, t: xt.Elem()}
-		case *types.Array:
-			av := in.eval(e.X, env).(*ArrayVal)
-			i := in.evalIndex(e.Index, env, len(av.Elems))
-			return loc{owner: av, idx: i, t: xt.Elem()}
-		case *types.Pointer:
-			av, _ := in.eval(e.X, env).(*ArrayVal)
-			if av == nil {
-				in.nilDeref()
-			}
-			i := in.evalIndex(e.Index, env, len(av.Elems))
-			return loc{owner: av, idx: i, t: under(xt.Elem()).(*types.Array).Elem()}
+		xt := in.typeOf(e.X)
+		x := in.eval(e.X, env)
+		if mt, ok := under(xt).(*types.Map); ok {
+			return in.locIndex(x, in.evalAs(e.Index, mt.Key(), env), xt)
 		}
+		return in.locIndex(x, in.eval(e.Index, env), xt)
 	case *ast.StarExpr:
-		p := in.eval(e.X, env)
-		if p == nil {
-			in.nilDeref()
-		}
-		elem := under(in.typeOf(e.X)).(*types.Pointer).Elem()
-		if isAgg(elem) {
-			return loc{agg: p, t: elem}
-		}
-		switch p := p.(type) {
-		case *Cell:
-			return loc{cell: p, t: elem}
-		case Ref:
-			return loc{owner: p.Owner, idx: p.Idx, t: elem}
-		}
+		return in.locDeref(in.eval(e.X, env), under(in.typeOf(e.X)).(*types.Pointer).Elem())
 	}
 	panic(fmt.Sprintf("interp: cannot assign to %s", ast.ExprString(e)))
 }
@@ -398,47 +370,40 @@ func (in *Interp) evalIndex(e ast.Expr, env *Env, n int) int {
 }
 
 func (in *Interp) index(e *ast.IndexExpr, env *Env) Value {
-	switch xt := under(in.typeOf(e.X)).(type) {
-	case *types.Map:
-		m, _ := in.eval(e.X, env).(*MapVal)
-		v, ok := m.get(in.evalAs(e.Index, xt.Key(), env))
-		if !ok {
-			return zeroValue(xt.Elem())
-		}
-		return v
-	case *types.Basic:
-		s := in.eval(e.X, env).(string)
-		return uint64(s[in.evalIndex(e.Index, env, len(s))])
-	case *types.Slice:
-		s := in.eval(e.X, env).(Slice)
-		return s.base.elems[s.off+in.evalIndex(e.Index, env, s.len)]
-	case *types.Array:
-		av := in.eval(e.X, env).(*ArrayVal)
-		return av.Elems[in.evalIndex(e.Index, env, len(av.Elems))]
-	case *types.Pointer:
-		av, _ := in.eval(e.X, env).(*ArrayVal)
-		if av == nil {
-			in.nilDeref()
-		}
-		return av.Elems[in.evalIndex(e.Index, env, len(av.Elems))]
+	xt := in.typeOf(e.X)
+	x := in.eval(e.X, env)
+	if mt, ok := under(xt).(*types.Map); ok {
+		return in.indexVal(x, in.evalAs(e.Index, mt.Key(), env), xt)
 	}
-	panic("interp: bad index expression")
+	return in.indexVal(x, in.eval(e.Index, env), xt)
 }
 
 func (in *Interp) sliceExpr(e *ast.SliceExpr, env *Env) Value {
 	x := in.eval(e.X, env)
-	bound := func(b ast.Expr, def int) int {
+	bound := func(b ast.Expr) *int {
+		if b == nil {
+			return nil
+		}
+		n := int(toInt(in.eval(b, env)))
+		return &n
+	}
+	return in.sliceVal(x, in.typeOf(e.X), bound(e.Low), bound(e.High), bound(e.Max))
+}
+
+// sliceVal computes x[lo:hi:max] (nil bounds are absent).
+func (in *Interp) sliceVal(x Value, xt types.Type, loP, hiP, maxP *int) Value {
+	get := func(b *int, def int) int {
 		if b == nil {
 			return def
 		}
-		return int(toInt(in.eval(b, env)))
+		return *b
 	}
 	var s Slice
 	kind := "capacity"
-	switch xt := under(in.typeOf(e.X)).(type) {
+	switch under(xt).(type) {
 	case *types.Basic:
 		str := x.(string)
-		lo, hi := bound(e.Low, 0), bound(e.High, len(str))
+		lo, hi := get(loP, 0), get(hiP, len(str))
 		if hi < 0 || hi > len(str) {
 			in.rtPanic("slice bounds out of range [:%d] with length %d", hi, len(str))
 		}
@@ -459,10 +424,9 @@ func (in *Interp) sliceExpr(e *ast.SliceExpr, env *Env) Value {
 		}
 		s = Slice{base: &backing{av.Elems}, len: len(av.Elems), cap: len(av.Elems)}
 		kind = "length"
-		_ = xt
 	}
-	lo, hi, max := bound(e.Low, 0), bound(e.High, s.len), bound(e.Max, s.cap)
-	if e.Max != nil && (max < 0 || max > s.cap) {
+	lo, hi, max := get(loP, 0), get(hiP, s.len), get(maxP, s.cap)
+	if maxP != nil && (max < 0 || max > s.cap) {
 		in.rtPanic("slice bounds out of range [::%d] with capacity %d", max, s.cap)
 	}
 	if hi < 0 || hi > max {
@@ -476,7 +440,7 @@ func (in *Interp) sliceExpr(e *ast.SliceExpr, env *Env) Value {
 	}
 	// Slots beyond len that were never written hold nil: materialise them.
 	if hi > s.len {
-		et := sliceElemType(in.typeOf(e.X))
+		et := sliceElemType(xt)
 		for i := s.off + s.len; i < s.off+hi; i++ {
 			if s.base.elems[i] == nil {
 				s.base.elems[i] = zeroValue(et)
@@ -593,8 +557,11 @@ func (in *Interp) matches(iv *Iface, t types.Type) bool {
 }
 
 func (in *Interp) typeAssert(e *ast.TypeAssertExpr, env *Env, commaOk bool) []Value {
-	v := in.eval(e.X, env)
-	T := in.typeOf(e.Type)
+	return in.assertVal(in.eval(e.X, env), in.typeOf(e.X), in.typeOf(e.Type), commaOk)
+}
+
+// assertVal implements x.(T) for an interface value x of static type src.
+func (in *Interp) assertVal(v Value, src, T types.Type, commaOk bool) []Value {
 	iv, _ := v.(*Iface)
 	ok := iv != nil && in.matches(iv, T)
 	if commaOk {
@@ -604,7 +571,6 @@ func (in *Interp) typeAssert(e *ast.TypeAssertExpr, env *Env, commaOk bool) []Va
 		return []Value{in.unbox(iv, T), true}
 	}
 	if !ok {
-		src := typeString(in.typeOf(e.X))
 		var msg string
 		switch {
 		case iv == nil:
@@ -612,7 +578,7 @@ func (in *Interp) typeAssert(e *ast.TypeAssertExpr, env *Env, commaOk bool) []Va
 		case types.IsInterface(T):
 			msg = fmt.Sprintf("interface conversion: %s is not %s: missing method %s", typeString(iv.T), typeString(T), in.missingMethodName(iv.T, T))
 		default:
-			msg = fmt.Sprintf("interface conversion: %s is %s, not %s", src, typeString(iv.T), typeString(T))
+			msg = fmt.Sprintf("interface conversion: %s is %s, not %s", typeString(src), typeString(iv.T), typeString(T))
 		}
 		panic(&Panic{Val: &Iface{T: in.rtErrT, V: &StructVal{Fields: []Value{msg}}}})
 	}
@@ -1084,4 +1050,74 @@ func (in *Interp) arith(op token.Type, x, y Value, t types.Type) Value {
 		}
 		return wrapInt(r, b.Kind())
 	}
+}
+
+// locIndex is the location x[idx]; idx must already be converted to the key
+// type for maps.
+func (in *Interp) locIndex(x, idx Value, xt types.Type) loc {
+	switch xt := under(xt).(type) {
+	case *types.Map:
+		m, _ := x.(*MapVal)
+		return loc{m: m, key: idx, isMap: true, t: xt.Elem()}
+	case *types.Slice:
+		s := x.(Slice)
+		i := in.checkIdx(idx, s.len)
+		return loc{owner: s.base, idx: s.off + i, t: xt.Elem()}
+	case *types.Array:
+		av := x.(*ArrayVal)
+		return loc{owner: av, idx: in.checkIdx(idx, len(av.Elems)), t: xt.Elem()}
+	case *types.Pointer:
+		av, _ := x.(*ArrayVal)
+		if av == nil {
+			in.nilDeref()
+		}
+		return loc{owner: av, idx: in.checkIdx(idx, len(av.Elems)), t: under(xt.Elem()).(*types.Array).Elem()}
+	}
+	panic("interp: bad index location")
+}
+
+// locDeref is the location *p for a pointer to a value of type elem.
+func (in *Interp) locDeref(p Value, elem types.Type) loc {
+	if p == nil {
+		in.nilDeref()
+	}
+	if isAgg(elem) {
+		return loc{agg: p, t: elem}
+	}
+	switch p := p.(type) {
+	case *Cell:
+		return loc{cell: p, t: elem}
+	case Ref:
+		return loc{owner: p.Owner, idx: p.Idx, t: elem}
+	}
+	panic("interp: bad pointer")
+}
+
+func (in *Interp) checkIdx(idx Value, n int) int {
+	i := toInt(idx)
+	if i < 0 {
+		in.rtPanic("index out of range [%d]", i)
+	}
+	if i >= int64(n) {
+		in.rtPanic("index out of range [%d] with length %d", i, n)
+	}
+	return int(i)
+}
+
+// indexVal computes x[idx] (idx converted to the key type for maps).
+func (in *Interp) indexVal(x, idx Value, xt types.Type) Value {
+	switch u := under(xt).(type) {
+	case *types.Map:
+		m, _ := x.(*MapVal)
+		v, ok := m.get(idx)
+		if !ok {
+			return zeroValue(u.Elem())
+		}
+		return v
+	case *types.Basic:
+		s := x.(string)
+		return uint64(s[in.checkIdx(idx, len(s))])
+	}
+	l := in.locIndex(x, idx, xt)
+	return in.get(l)
 }

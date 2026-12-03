@@ -142,5 +142,7 @@ func runRun(path string, args []string) int {
 	}
 	in := interp.New(f, pkg, info, imp)
 	in.Args = args
+	in.NoVM = os.Getenv("FAKEGO_NOVM") != ""
+	in.TraceVM = os.Getenv("FAKEGO_TRACEVM") != ""
 	return in.Run()
 }

@@ -71,6 +71,8 @@ type (
 		sig      *types.Signature
 		env      *Env
 		isMethod bool
+		vm       *vmFunc
+		vmState  int8 // 0 untried, 1 compiled, 2 interpreted
 	}
 	Native struct {
 		name string
@@ -89,9 +91,11 @@ type gspec struct {
 
 // Interp executes one type-checked main package.
 type Interp struct {
-	Stdout io.Writer
-	Stderr io.Writer
-	Args   []string
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Args    []string
+	NoVM    bool // run everything in the tree-walking interpreter
+	TraceVM bool // report functions the bytecode compiler rejects
 
 	file *ast.File
 	pkg  *types.Package
@@ -425,6 +429,10 @@ func (in *Interp) callClosure(c *Closure, recv Value, hasRecv bool, args []Value
 	}
 	defer func() { in.depth-- }()
 
+	if f := in.vmFor(c); f != nil {
+		in.deferParent = nil
+		return in.runVM(f, recv, hasRecv, args)
+	}
 	fr := &Frame{sig: c.sig, deferParent: in.deferParent}
 	in.deferParent = nil
 	env := &Env{parent: c.env, fr: fr}
