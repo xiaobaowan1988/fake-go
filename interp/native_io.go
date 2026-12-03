@@ -306,6 +306,14 @@ func init() {
 	natives["unicode/utf8.RuneCountInString"] = func(in *Interp, a []Value) []Value {
 		return ret(int64(utf8.RuneCountInString(a[0].(string))))
 	}
+	natives["unicode/utf8.DecodeRune"] = func(in *Interp, a []Value) []Value {
+		r, n := utf8.DecodeRune(goBytes(a[0]))
+		return ret(int64(r), int64(n))
+	}
+	natives["unicode/utf8.DecodeRuneInString"] = func(in *Interp, a []Value) []Value {
+		r, n := utf8.DecodeRuneInString(a[0].(string))
+		return ret(int64(r), int64(n))
+	}
 	natives["unicode/utf8.RuneLen"] = func(in *Interp, a []Value) []Value { return ret(int64(utf8.RuneLen(rune(a[0].(int64))))) }
 	natives["unicode/utf8.ValidString"] = func(in *Interp, a []Value) []Value { return ret(utf8.ValidString(a[0].(string))) }
 

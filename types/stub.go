@@ -76,6 +76,10 @@ func ToLower(r rune) rune
 	"unicode/utf8": `package utf8
 
 const RuneError = '\uFFFD'
+const RuneSelf = 0x80
+
+func DecodeRune(p []byte) (rune, int)
+func DecodeRuneInString(s string) (rune, int)
 
 func RuneCountInString(s string) int
 func RuneLen(r rune) int

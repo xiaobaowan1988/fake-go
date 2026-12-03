@@ -2,6 +2,9 @@ package interp_test
 
 import (
 	"bytes"
+	"fmt"
+	"github.com/xiaobaowan1988/fake-go/ast"
+	"github.com/xiaobaowan1988/fake-go/lexer"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -179,6 +182,76 @@ func TestMultiPackage(t *testing.T) {
 		want := "rect(12) 13\n43 10 helped\n"
 		if out.String() != want {
 			t.Errorf("noVM=%v: got %q, want %q", noVM, out.String(), want)
+		}
+	}
+}
+
+// TestSelfHostedLexer runs the lexer written in fake-go (selfhost/) on the
+// test programs and checks that it produces the same token stream as the
+// Go lexer.
+func TestSelfHostedLexer(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.fg")
+	bad := filepath.Join(t.TempDir(), "bad.fg")
+	os.WriteFile(bad, []byte("package x\nvar s = \"abc\nvar c = 'ab'\n/* open\n0x\n"), 0o644)
+	files = append(files, bad, "../selfhost/lexer/lexer.fg")
+	prog, errs := loader.Load("../selfhost/lexmain")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for _, f := range files {
+		src, _ := os.ReadFile(f)
+		toks, lerrs := lexer.Tokenize(src)
+		var want strings.Builder
+		for _, tk := range toks {
+			fmt.Fprintf(&want, "%-8s %-12s %q\n", tk.Pos, tk.Type, tk.Literal)
+		}
+		var out, serr bytes.Buffer
+		in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+		in.Stdout, in.Stderr, in.Args = &out, &serr, []string{f}
+		code := in.Run()
+		if out.String() != want.String() {
+			t.Errorf("%s: token streams differ", f)
+		}
+		if (code != 0) != (len(lerrs) > 0) || strings.Count(serr.String(), "\n") != len(lerrs) {
+			t.Errorf("%s: exit %d, stderr %q, want %d errors", f, code, serr.String(), len(lerrs))
+		}
+	}
+}
+
+// TestSelfHostedParser runs the parser written in fake-go (selfhost/) on the
+// test programs and the Go sources of the toolchain and compares the syntax
+// trees and error messages with the Go parser.
+func TestSelfHostedParser(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.fg")
+	more, _ := filepath.Glob("../*/*.go")
+	for _, f := range more {
+		if !strings.HasSuffix(f, "_test.go") && !strings.Contains(f, "selfhost") {
+			files = append(files, f)
+		}
+	}
+	bad := filepath.Join(t.TempDir(), "bad.fg")
+	os.WriteFile(bad, []byte("package x\nfunc f( {\nvar = 3\nx := [\n"), 0o644)
+	files = append(files, bad, "../selfhost/parser/parser.fg")
+	prog, errs := loader.Load("../selfhost/parsemain")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for _, f := range files {
+		src, _ := os.ReadFile(f)
+		tree, perrs := parser.ParseFile(src)
+		want := ""
+		if len(perrs) == 0 {
+			want = ast.Dump(tree) + "\n"
+		}
+		var out, serr bytes.Buffer
+		in := interp.NewProgram(prog.Files, prog.Pkgs, prog.Info, prog.Importer)
+		in.Stdout, in.Stderr, in.Args = &out, &serr, []string{f}
+		code := in.Run()
+		if out.String() != want {
+			t.Errorf("%s: syntax trees differ", f)
+		}
+		if (code != 0) != (len(perrs) > 0) || strings.Count(serr.String(), "\n") != len(perrs) {
+			t.Errorf("%s: exit %d, stderr %q, want %d errors", f, code, serr.String(), len(perrs))
 		}
 	}
 }

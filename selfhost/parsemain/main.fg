@@ -1,0 +1,32 @@
+// Command parsemain is the fake-go parser, written in fake-go: it prints the
+// syntax tree of a source file exactly like `fakego parse`.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/xiaobaowan1988/fake-go/selfhost/ast"
+	"github.com/xiaobaowan1988/fake-go/selfhost/parser"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: parsemain <file>")
+		os.Exit(2)
+	}
+	src, err := os.ReadFile(os.Args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	f, errs := parser.ParseFile(src)
+	if len(errs) == 0 {
+		fmt.Println(ast.Dump(f))
+		return
+	}
+	for _, e := range errs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", os.Args[1], e)
+	}
+	os.Exit(1)
+}

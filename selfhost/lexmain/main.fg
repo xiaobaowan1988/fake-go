@@ -1,0 +1,32 @@
+// Command lexmain is the fake-go lexer, written in fake-go: it prints the
+// token stream of a source file exactly like `fakego lex`.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/xiaobaowan1988/fake-go/selfhost/lexer"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: lexmain <file>")
+		os.Exit(2)
+	}
+	src, err := os.ReadFile(os.Args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	toks, errs := lexer.Tokenize(src)
+	for _, t := range toks {
+		fmt.Printf("%-8s %-12s %q\n", t.Pos, t.Type, t.Literal)
+	}
+	for _, e := range errs {
+		fmt.Fprintf(os.Stderr, "%s:%v\n", os.Args[1], e)
+	}
+	if len(errs) > 0 {
+		os.Exit(1)
+	}
+}

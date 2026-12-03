@@ -138,7 +138,7 @@ func (l *loader) checkFiles(path string, files []string) *ast.File {
 			label = filepath.Dir(files[0])
 		}
 	}
-	pkg, terrs := types.Check(path, merged, &types.Config{Importer: l}, l.info)
+	pkg, terrs := types.Check(path, merged, &types.Config{Importer: l, AllowNoBody: true}, l.info)
 	for _, e := range terrs {
 		l.errs = append(l.errs, fmt.Sprintf("%s:%v", label, e))
 	}

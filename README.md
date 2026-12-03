@@ -36,7 +36,7 @@ go run ./cmd/fakego run examples/fizzbuzz.fg
 - [x] 6. Bytecode VM (hybrid: compiled functions + tree-walker fallback)
 - [ ] 7. Garbage collector
 - [x] 8. Multi-file / multi-package programs (`loader`) and a larger stdlib subset
-- [ ] 9. Self-hosting
+- [ ] 9. Self-hosting (lexer and parser done; type checker and interpreter to go)
 
 ## Type checker notes
 
@@ -153,3 +153,21 @@ The stub library (declared in `types/stub.go`, implemented by natives in
 (+ Reader, Builder), `strconv`, `math`, `sort` (including `sort.Sort` over any
 `sort.Interface`), `sync`, `time` (Now/Since/Sub on the virtual clock),
 `unicode` and `unicode/utf8`. `testdata/stdlib.fg` is checked against real Go.
+
+## Self-hosting (stage 9, in progress)
+
+`selfhost/` holds the compiler front end written in fake-go itself: `token`,
+`lexer`, `ast` and `parser` are the Go packages copied almost verbatim (only the
+import paths change) and run under the interpreter. `selfhost/lexmain` and
+`selfhost/parsemain` are drivers that print exactly what `fakego lex` and
+`fakego parse` print:
+
+    fakego run selfhost/parsemain examples/fizzbuzz.fg
+
+`TestSelfHostedLexer` and `TestSelfHostedParser` run them over the test
+programs and the toolchain's own Go sources and require byte-identical token
+streams, syntax trees and error messages. The only non-fake-go piece is
+`ast.Dump`: the language has no reflection, so it is declared without a body
+(allowed by the loader, like assembly stubs in Go) and implemented natively in
+`interp/native_dump.go`, walking interpreter values by their static types.
+Getting here also fixed a real interpreter bug (`append(nilSlice)`).

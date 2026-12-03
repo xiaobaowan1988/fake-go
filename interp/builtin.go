@@ -175,6 +175,9 @@ func appendSpread(s Slice, src Value, et types.Type) Slice {
 // appendVals appends vs to s, reallocating like Go when the capacity is
 // exceeded. Slots beyond the length of a fresh array stay nil until used.
 func appendVals(s Slice, vs []Value, et types.Type) Slice {
+	if len(vs) == 0 {
+		return s
+	}
 	n := s.len + len(vs)
 	if n <= s.cap {
 		copy(s.base.elems[s.off+s.len:], vs)
